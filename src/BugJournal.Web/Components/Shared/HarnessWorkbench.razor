@@ -1,0 +1,318 @@
+@inject IHarnessIntelligenceService HarnessService
+@inject IBugService BugService
+@inject ICategoryService CategoryService
+@inject IJSRuntime JsRuntime
+
+<section class="panel harness-workbench">
+    <div class="panel-header">
+        <div>
+            <h2>AI Harness Recommendations &amp; Risk Guidance</h2>
+            <p class="workbench-sub">Generate technology-specific, evidence-backed Markdown guidance for agent files, prompts, pre-dev risk checks, and code reviews.</p>
+        </div>
+        <div class="workbench-tabs" role="tablist">
+            <button type="button" class="wb-tab @(_tab == "harness" ? "wb-tab-active" : "")" @onclick='() => _tab = "harness"'>
+                Harness recommendations
+            </button>
+            <button type="button" class="wb-tab @(_tab == "risks" ? "wb-tab-active" : "")" @onclick='() => _tab = "risks"'>
+                Pre-dev risks
+            </button>
+            <button type="button" class="wb-tab @(_tab == "review" ? "wb-tab-active" : "")" @onclick='() => _tab = "review"'>
+                Code review guidance
+            </button>
+        </div>
+    </div>
+
+    <div class="panel-body stack-md">
+        @if (!string.IsNullOrWhiteSpace(_notice))
+        {
+            <div class="alert alert-success">@_notice</div>
+        }
+
+        @if (_tab == "harness")
+        {
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="hr-target" class="form-label">Target artifact</label>
+                    <select id="hr-target" class="form-control" value="@(_targetType?.ToString() ?? string.Empty)" @onchange="OnTargetChanged">
+                        <option value="">All recommended targets</option>
+                        @foreach (var t in Enum.GetValues<HarnessTargetType>())
+                        {
+                            <option value="@t">@t</option>
+                        }
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="hr-app" class="form-label">Application</label>
+                    <select id="hr-app" class="form-control" @bind="_appFilter">
+                        <option value="">All applications</option>
+                        @foreach (var app in _facets.Applications)
+                        {
+                            <option value="@app">@app</option>
+                        }
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="hr-tech" class="form-label">Technology</label>
+                    <select id="hr-tech" class="form-control" @bind="_techFilter">
+                        <option value="">All technologies</option>
+                        @foreach (var tech in _facets.Technologies)
+                        {
+                            <option value="@tech">@tech</option>
+                        }
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="hr-cat" class="form-label">Category</label>
+                    <select id="hr-cat" class="form-control" value="@(_catFilter?.ToString() ?? string.Empty)" @onchange="OnCategoryChanged">
+                        <option value="">All categories</option>
+                        @foreach (var cat in _categories)
+                        {
+                            <option value="@cat.Id">@cat.Name</option>
+                        }
+                    </select>
+                </div>
+            </div>
+
+            <div class="wb-actions">
+                <button type="button" class="btn btn-primary" @onclick="GenerateRecommendationsAsync">
+                    Generate recommendations
+                </button>
+                @if (_recommendations.Count > 0)
+                {
+                    <button type="button" class="btn btn-outline" @onclick="CopyAllMarkdownAsync">Copy all Markdown</button>
+                    <button type="button" class="btn btn-outline" @onclick="ExportAllMarkdownAsync">Export Markdown</button>
+                }
+            </div>
+
+            @if (_recommendations.Count > 0)
+            {
+                <div class="rec-list">
+                    @foreach (var rec in _recommendations)
+                    {
+                        <article class="rec-card">
+                            <div class="rec-header">
+                                <div>
+                                    <strong>@rec.Title</strong>
+                                    <div class="rec-badges">
+                                        <span class="badge badge-primary">@rec.TargetLabel</span>
+                                        <span class="badge badge-neutral">Evidence: @string.Join(", ", rec.SupportingBugCodes)</span>
+                                    </div>
+                                </div>
+                                <button type="button" class="btn btn-outline btn-sm" @onclick="() => CopyTextAsync(rec.Markdown)">
+                                    Copy Markdown
+                                </button>
+                            </div>
+                            <p class="rec-text">@rec.Instruction</p>
+                            <p class="rec-val"><strong>Validation:</strong> @rec.Validation</p>
+                        </article>
+                    }
+                </div>
+            }
+        }
+        else if (_tab == "risks")
+        {
+            <form @onsubmit="AnalyzeRisksAsync" @onsubmit:preventDefault class="stack-md">
+                <AntiforgeryToken />
+                <div class="form-row">
+                    <div class="form-group task-wide">
+                        <label for="rk-task" class="form-label form-label-required">Planned development task</label>
+                        <input id="rk-task" type="text" class="form-control" @bind="_riskTask" required maxlength="300"
+                               placeholder="e.g., Implement async invoice export in Blazor Server with EF Core" />
+                    </div>
+                    <div class="form-group">
+                        <label for="rk-app" class="form-label">Application</label>
+                        <select id="rk-app" class="form-control" @bind="_appFilter">
+                            <option value="">Any application</option>
+                            @foreach (var app in _facets.Applications)
+                            {
+                                <option value="@app">@app</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="rk-tech" class="form-label">Technology</label>
+                        <input id="rk-tech" type="text" class="form-control" @bind="_techFilter" placeholder="Blazor Server, EF Core" />
+                    </div>
+                </div>
+                <div>
+                    <button type="submit" class="btn btn-primary">Analyze development risks</button>
+                </div>
+            </form>
+
+            @if (_riskResult is not null)
+            {
+                <div class="alert alert-info">@_riskResult.ScopeSummary — @_riskResult.StatisticalCaveat</div>
+                <div class="two-col-wb">
+                    <div class="wb-box">
+                        <h3>Recommended checks</h3>
+                        @if (_riskResult.RecommendedChecks.Count == 0)
+                        {
+                            <p class="muted">No specific historical checks found for this scope.</p>
+                        }
+                        else
+                        {
+                            <ul class="wb-list">
+                                @foreach (var chk in _riskResult.RecommendedChecks)
+                                {
+                                    <li>@chk</li>
+                                }
+                            </ul>
+                        }
+                    </div>
+                    <div class="wb-box">
+                        <h3>Suggested tests</h3>
+                        @if (_riskResult.SuggestedTests.Count == 0)
+                        {
+                            <p class="muted">No historical test suggestions found for this scope.</p>
+                        }
+                        else
+                        {
+                            <ul class="wb-list">
+                                @foreach (var test in _riskResult.SuggestedTests)
+                                {
+                                    <li>@test</li>
+                                }
+                            </ul>
+                        }
+                    </div>
+                </div>
+            }
+        }
+        else if (_tab == "review")
+        {
+            <form @onsubmit="GenerateReviewGuidanceAsync" @onsubmit:preventDefault class="stack-md">
+                <AntiforgeryToken />
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="rv-app" class="form-label">Application</label>
+                        <select id="rv-app" class="form-control" @bind="_appFilter">
+                            <option value="">Any application</option>
+                            @foreach (var app in _facets.Applications)
+                            {
+                                <option value="@app">@app</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="rv-tech" class="form-label">Technology</label>
+                        <input id="rv-tech" type="text" class="form-control" @bind="_techFilter" placeholder="Blazor Server, ASP.NET Core" />
+                    </div>
+                    <div class="form-group">
+                        <label for="rv-ctx" class="form-label">Code context / keywords</label>
+                        <input id="rv-ctx" type="text" class="form-control" @bind="_reviewContext" placeholder="DbContext, async, webhook, validation" />
+                    </div>
+                </div>
+                <div>
+                    <button type="submit" class="btn btn-primary">Generate code review checklist</button>
+                </div>
+            </form>
+
+            @if (_reviewResult is not null)
+            {
+                <div class="rec-list">
+                    @foreach (var item in _reviewResult.Checklist)
+                    {
+                        <div class="rec-card">
+                            <div class="rec-header">
+                                <strong>@item.CheckTitle</strong>
+                                <span class="badge badge-neutral">@item.Priority · @string.Join(", ", item.SupportingBugCodes)</span>
+                            </div>
+                            <p class="rec-text">@item.Guidance</p>
+                        </div>
+                    }
+                </div>
+            }
+        }
+    </div>
+</section>
+
+@code {
+    private string _tab = "harness";
+    private HarnessTargetType? _targetType;
+    private string _appFilter = string.Empty;
+    private string _techFilter = string.Empty;
+    private Guid? _catFilter;
+    private string _riskTask = string.Empty;
+    private string _reviewContext = string.Empty;
+    private string? _notice;
+
+    private BugFilterFacetsDto _facets = new(Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>());
+    private IReadOnlyList<CategoryDto> _categories = Array.Empty<CategoryDto>();
+    private IReadOnlyList<HarnessRecommendationDto> _recommendations = Array.Empty<HarnessRecommendationDto>();
+    private DevelopmentRiskResultDto? _riskResult;
+    private CodeReviewGuidanceResultDto? _reviewResult;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _facets = await BugService.GetFilterFacetsAsync();
+        _categories = await CategoryService.GetAllAsync(includeInactive: true);
+        _recommendations = await HarnessService.GenerateHarnessRecommendationsAsync(maxItems: 8);
+    }
+
+    private async Task GenerateRecommendationsAsync()
+    {
+        _notice = null;
+        _recommendations = await HarnessService.GenerateHarnessRecommendationsAsync(
+            _targetType,
+            string.IsNullOrWhiteSpace(_appFilter) ? null : _appFilter,
+            string.IsNullOrWhiteSpace(_techFilter) ? null : _techFilter,
+            _catFilter,
+            maxItems: 12);
+    }
+
+    private async Task AnalyzeRisksAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_riskTask)) return;
+        _riskResult = await HarnessService.AnalyzeDevelopmentRisksAsync(
+            _riskTask,
+            string.IsNullOrWhiteSpace(_appFilter) ? null : _appFilter,
+            string.IsNullOrWhiteSpace(_techFilter) ? null : _techFilter);
+    }
+
+    private async Task GenerateReviewGuidanceAsync()
+    {
+        _reviewResult = await HarnessService.GetCodeReviewGuidanceAsync(
+            string.IsNullOrWhiteSpace(_techFilter) ? null : _techFilter,
+            string.IsNullOrWhiteSpace(_appFilter) ? null : _appFilter,
+            null,
+            string.IsNullOrWhiteSpace(_reviewContext) ? null : _reviewContext);
+    }
+
+    private async Task CopyTextAsync(string text)
+    {
+        try
+        {
+            await JsRuntime.InvokeVoidAsync("bugJournal.copyText", text);
+            _notice = "Copied Markdown to clipboard.";
+        }
+        catch (JSException)
+        {
+            _notice = "Clipboard unavailable.";
+        }
+    }
+
+    private async Task CopyAllMarkdownAsync()
+    {
+        var md = HarnessService.FormatRecommendationsAsMarkdown(_recommendations);
+        await CopyTextAsync(md);
+    }
+
+    private async Task ExportAllMarkdownAsync()
+    {
+        var md = HarnessService.FormatRecommendationsAsMarkdown(_recommendations);
+        try
+        {
+            await JsRuntime.InvokeVoidAsync("bugJournal.downloadFile", $"harness-recommendations-{DateTime.UtcNow:yyyyMMdd}.md", "text/markdown;charset=utf-8", md);
+        }
+        catch (JSException)
+        {
+            _notice = "Browser file download unavailable.";
+        }
+    }
+
+    private void OnTargetChanged(ChangeEventArgs e) =>
+        _targetType = Enum.TryParse<HarnessTargetType>(e.Value?.ToString(), out var t) ? t : null;
+
+    private void OnCategoryChanged(ChangeEventArgs e) =>
+        _catFilter = Guid.TryParse(e.Value?.ToString(), out var id) ? id : null;
+}

@@ -1,0 +1,137 @@
+﻿@inherits LayoutComponentBase
+@inject IJSRuntime JsRuntime
+
+<div class="app-shell">
+    <aside class="sidebar @(_mobileNavOpen ? "sidebar-open" : "")" aria-label="Primary navigation">
+        <div class="sidebar-brand">
+            <a href="/" class="brand-link" @onclick="CloseMobileNav">
+                <span class="brand-mark" aria-hidden="true">BJ</span>
+                <span class="brand-text">
+                    <span class="brand-title">Bug Journal</span>
+                    <span class="brand-subtitle">Reliability Ledger</span>
+                </span>
+            </a>
+            <button type="button" class="mobile-close-btn" @onclick="CloseMobileNav" aria-label="Close navigation">
+                &times;
+            </button>
+        </div>
+
+        <div class="sidebar-quick-action">
+            <a href="/bugs/new" class="btn btn-primary quick-log-btn" @onclick="CloseMobileNav">
+                + Log Production Bug
+            </a>
+        </div>
+
+        <nav class="sidebar-nav">
+            <div class="nav-group">
+                <span class="nav-group-label">Bug Journal</span>
+                <NavLink href="/" Match="NavLinkMatch.All" class="nav-item" @onclick="CloseMobileNav">
+                    Dashboard
+                </NavLink>
+                <NavLink href="/bugs" Match="NavLinkMatch.All" class="nav-item" @onclick="CloseMobileNav">
+                    Bug Journal List
+                </NavLink>
+                <NavLink href="/bugs/new" Match="NavLinkMatch.All" class="nav-item" @onclick="CloseMobileNav">
+                    Add Bug
+                </NavLink>
+            </div>
+
+            <div class="nav-group">
+                <span class="nav-group-label">Continuous Improvement</span>
+                <NavLink href="/patterns" Match="NavLinkMatch.Prefix" class="nav-item" @onclick="CloseMobileNav">
+                    Pattern Analysis
+                </NavLink>
+                <NavLink href="/lessons" Match="NavLinkMatch.Prefix" class="nav-item" @onclick="CloseMobileNav">
+                    Lessons Learned
+                </NavLink>
+                <NavLink href="/preventions" Match="NavLinkMatch.Prefix" class="nav-item" @onclick="CloseMobileNav">
+                    Prevention Strategies
+                </NavLink>
+            </div>
+
+            <div class="nav-group">
+                <span class="nav-group-label">Configuration</span>
+                <NavLink href="/categories" Match="NavLinkMatch.Prefix" class="nav-item" @onclick="CloseMobileNav">
+                    Category Management
+                </NavLink>
+            </div>
+        </nav>
+
+        <div class="sidebar-footer">
+            <button type="button" class="theme-toggle-btn" @onclick="ToggleThemeAsync">
+                @(_theme == "dark" ? "Switch to Light Mode" : "Switch to Dark Mode")
+            </button>
+
+            <AuthorizeView>
+                <Authorized>
+                    <div class="user-bar">
+                        <span class="user-email" title="@context.User.Identity?.Name">@context.User.Identity?.Name</span>
+                        <form method="post" action="/account/logout-submit">
+                            <AntiforgeryToken />
+                            <button type="submit" class="logout-btn">Sign out</button>
+                        </form>
+                    </div>
+                </Authorized>
+            </AuthorizeView>
+        </div>
+    </aside>
+
+    <div class="main-column">
+        <header class="mobile-topbar">
+            <button type="button" class="btn btn-outline btn-sm" @onclick="ToggleMobileNav" aria-label="Open menu">
+                Menu
+            </button>
+            <span class="mobile-title">Bug Journal</span>
+            <a href="/bugs/new" class="btn btn-primary btn-sm">+ Log Bug</a>
+        </header>
+
+        <main class="main-content">
+            <div class="content-container">
+                @Body
+            </div>
+        </main>
+    </div>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    An unhandled error has occurred.
+    <a href="." class="reload">Reload</a>
+    <span class="dismiss">&times;</span>
+</div>
+
+@code {
+    private bool _mobileNavOpen;
+    private string _theme = "light";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try
+            {
+                _theme = await JsRuntime.InvokeAsync<string>("bugJournal.initTheme");
+                StateHasChanged();
+            }
+            catch (JSException)
+            {
+                // Keep default theme when JS interop is unavailable
+            }
+        }
+    }
+
+    private async Task ToggleThemeAsync()
+    {
+        var next = _theme == "dark" ? "light" : "dark";
+        try
+        {
+            _theme = await JsRuntime.InvokeAsync<string>("bugJournal.setTheme", next);
+        }
+        catch (JSException)
+        {
+            _theme = next;
+        }
+    }
+
+    private void ToggleMobileNav() => _mobileNavOpen = !_mobileNavOpen;
+    private void CloseMobileNav() => _mobileNavOpen = false;
+}

@@ -1,0 +1,144 @@
+@page "/bugs/{Id:guid}/edit"
+@attribute [Authorize]
+@inject IBugService BugService
+@inject NavigationManager Navigation
+
+<PageTitle>Edit Bug — Bug Journal</PageTitle>
+
+@if (_loading)
+{
+    <div class="panel"><div class="panel-body">Loading bug record...</div></div>
+}
+else if (_model is null)
+{
+    <div class="alert alert-error">Bug entry not found. <a href="/bugs">Return to list</a>.</div>
+}
+else
+{
+    <PageHeader Title="@($"Edit {_bugCode}")"
+                Subtitle="@_model.Title">
+        <Actions>
+            <a href="@($"/bugs/{Id}")" class="btn btn-outline">View details</a>
+        </Actions>
+    </PageHeader>
+
+    @if (_serverErrors.Count > 0)
+    {
+        <div class="alert alert-error" role="alert">
+            @foreach (var err in _serverErrors)
+            {
+                <div>@err</div>
+            }
+        </div>
+    }
+
+    <BugFormEditor Model="_model"
+                   SubmitLabel="Save changes"
+                   CancelUrl="@($"/bugs/{Id}")"
+                   StartExpanded="true"
+                   IsSaving="_isSaving"
+                   OnValidSubmit="HandleUpdateAsync" />
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private bool _loading = true;
+    private bool _isSaving;
+    private string _bugCode = string.Empty;
+    private BugUpsertRequest? _model;
+    private IReadOnlyList<string> _serverErrors = Array.Empty<string>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var detail = await BugService.GetByIdAsync(Id);
+        if (detail is not null)
+        {
+            _bugCode = detail.BugCode;
+            _model = new BugUpsertRequest
+            {
+                Title = detail.Title,
+                Description = detail.Description,
+                ApplicationName = detail.ApplicationName,
+                ProductionEnvironment = detail.ProductionEnvironment,
+                DateDiscoveredUtc = detail.DateDiscoveredUtc,
+                DateResolvedUtc = detail.DateResolvedUtc,
+                Severity = detail.Severity,
+                Status = detail.Status,
+                ApplicationVersion = detail.ApplicationVersion,
+                RelatedIssueUrl = detail.RelatedIssueUrl,
+                RelatedRepository = detail.RelatedRepository,
+                RelatedPullRequest = detail.RelatedPullRequest,
+                RelatedFileOrComponent = detail.RelatedFileOrComponent,
+                ProgrammingLanguage = detail.ProgrammingLanguage,
+                TechnologyFramework = detail.TechnologyFramework,
+                ArchitecturalLayer = detail.ArchitecturalLayer,
+                ErrorMessage = detail.ErrorMessage,
+                StackTrace = detail.StackTrace,
+                ExpectedBehavior = detail.ExpectedBehavior,
+                ActualBehavior = detail.ActualBehavior,
+                StepsToReproduce = detail.StepsToReproduce,
+                CodeSnippetBefore = detail.CodeSnippetBefore,
+                CodeSnippetAfter = detail.CodeSnippetAfter,
+                PrimaryCategoryId = detail.PrimaryCategory?.Id,
+                SecondaryCategoryIds = detail.SecondaryCategories.Select(c => c.Id).ToList(),
+                TechnicalRootCause = detail.TechnicalRootCause,
+                ContributingFactors = detail.ContributingFactors,
+                WhyIntroduced = detail.WhyIntroduced,
+                WhyNotDetected = detail.WhyNotDetected,
+                OriginatedPhase = detail.OriginatedPhase,
+                DetectionShouldHaveOccurredPhase = detail.DetectionShouldHaveOccurredPhase,
+                RootCauseConfidence = detail.RootCauseConfidence,
+                IsAiClassified = detail.IsAiClassified,
+                DevelopmentSource = detail.DevelopmentSource,
+                AiToolUsed = detail.AiToolUsed,
+                AiModelUsed = detail.AiModelUsed,
+                AgentResponsible = detail.AgentResponsible,
+                DevelopmentWorkflow = detail.DevelopmentWorkflow,
+                HadAcceptanceCriteria = detail.HadAcceptanceCriteria,
+                HadAutomatedTests = detail.HadAutomatedTests,
+                HadCodeReview = detail.HadCodeReview,
+                FunctionalityScope = detail.FunctionalityScope,
+                UserImpact = detail.UserImpact,
+                BusinessImpact = detail.BusinessImpact,
+                EstimatedMinutesToDiagnose = detail.EstimatedMinutesToDiagnose,
+                EstimatedMinutesToResolve = detail.EstimatedMinutesToResolve,
+                HotfixRequired = detail.HotfixRequired,
+                WhatILearned = detail.WhatILearned,
+                HowToPrevent = detail.HowToPrevent,
+                RecommendedCodingPractice = detail.RecommendedCodingPractice,
+                RecommendedTestCases = detail.RecommendedTestCases,
+                RecommendedCodeReviewChecks = detail.RecommendedCodeReviewChecks,
+                RecommendedAiInstructions = detail.RecommendedAiInstructions,
+                RecommendedAgentOrSkillChanges = detail.RecommendedAgentOrSkillChanges,
+                Tags = detail.Tags.ToList(),
+                RelatedBugIds = detail.RelatedBugs.Select(r => r.Id).ToList(),
+                IsReviewed = detail.IsReviewed
+            };
+        }
+
+        _loading = false;
+    }
+
+    private async Task HandleUpdateAsync(BugUpsertRequest request)
+    {
+        _isSaving = true;
+        _serverErrors = Array.Empty<string>();
+
+        try
+        {
+            var result = await BugService.UpdateAsync(Id, request);
+            if (!result.Succeeded)
+            {
+                _serverErrors = result.Errors;
+                return;
+            }
+
+            Navigation.NavigateTo($"/bugs/{Id}");
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+}

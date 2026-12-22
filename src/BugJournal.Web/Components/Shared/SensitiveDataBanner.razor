@@ -1,0 +1,23 @@
+@if (Findings.Count > 0)
+{
+    <div class="alert alert-warning sensitive-banner" role="alert">
+        <div class="sensitive-header">
+            <strong>Potential sensitive data detected (@Findings.Sum(f => f.MatchCount) match(es))</strong>
+            @if (OnRedactRequested.HasDelegate)
+            {
+                <button type="button" class="btn btn-outline btn-sm" @onclick="() => OnRedactRequested.InvokeAsync()">
+                    Redact detected secrets
+                </button>
+            }
+        </div>
+        <p class="sensitive-copy">
+            Review before saving or sharing externally. Detected patterns:
+            @string.Join(", ", Findings.Select(f => $"{f.Category} in {f.FieldName}").Distinct())
+        </p>
+    </div>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<SensitiveDataFinding> Findings { get; set; } = Array.Empty<SensitiveDataFinding>();
+    [Parameter] public EventCallback OnRedactRequested { get; set; }
+}

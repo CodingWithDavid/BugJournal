@@ -1,0 +1,31 @@
+.strat-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+.title-wide {
+    flex: 2 1 320px;
+}
+
+.form-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--spacing-sm);
+}
+
+.strat-title-cell {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-2xs);
+}
+
+.strat-sub {
+    font-size: var(--font-size-xs);
+    color: var(--color-text-muted);
+}
+
+.strat-evidence {
+    font-size: var(--font-size-xs);
+    color: var(--color-primary);
+}

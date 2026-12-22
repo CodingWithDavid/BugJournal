@@ -1,0 +1,350 @@
+@page "/preventions"
+@attribute [Authorize]
+@inject IPreventionStrategyService PreventionService
+@inject IPatternAnalysisService PatternService
+@inject ICategoryService CategoryService
+
+<PageTitle>Prevention Strategies — Bug Journal</PageTitle>
+
+<PageHeader Title="Prevention Strategies"
+            Subtitle="Convert recurring bug patterns into actionable engineering controls and track whether defects recur after implementation.">
+    <Actions>
+        <button type="button" class="btn btn-primary" @onclick="StartCreate">
+            + New prevention strategy
+        </button>
+    </Actions>
+</PageHeader>
+
+<div class="alert alert-info">
+    Bug Journal tracks strategies and exports evidence-backed recommendations without automatically modifying external repositories or agent configuration files.
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_feedback))
+{
+    <div class="alert alert-success">@_feedback</div>
+}
+
+@if (_errors.Count > 0)
+{
+    <div class="alert alert-error" role="alert">
+        @foreach (var err in _errors)
+        {
+            <div>@err</div>
+        }
+    </div>
+}
+
+@if (_showForm)
+{
+    <section class="panel">
+        <div class="panel-header">
+            <h2>@(_editingId.HasValue ? "Edit prevention strategy" : "Create prevention strategy")</h2>
+        </div>
+        <div class="panel-body">
+            <form @onsubmit="SaveAsync" @onsubmit:preventDefault class="strat-form">
+                <AntiforgeryToken />
+                <div class="form-row">
+                    <div class="form-group title-wide">
+                        <label for="ps-title" class="form-label form-label-required">Title</label>
+                        <input id="ps-title" type="text" class="form-control" @bind="_form.Title" required maxlength="240" />
+                    </div>
+                    <div class="form-group">
+                        <label for="ps-type" class="form-label">Strategy type</label>
+                        <select id="ps-type" class="form-control" @bind="_form.StrategyType">
+                            @foreach (var st in Enum.GetValues<PreventionStrategyType>())
+                            {
+                                <option value="@st">@st</option>
+                            }
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="ps-priority" class="form-label">Priority</label>
+                        <select id="ps-priority" class="form-control" @bind="_form.Priority">
+                            @foreach (var p in Enum.GetValues<PreventionPriority>())
+                            {
+                                <option value="@p">@p</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="ps-status" class="form-label">Status</label>
+                        <select id="ps-status" class="form-control" @bind="_form.Status">
+                            @foreach (var s in Enum.GetValues<PreventionStatus>())
+                            {
+                                <option value="@s">@s</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="ps-target" class="form-label">Target application or technology</label>
+                        <input id="ps-target" type="text" class="form-control" @bind="_form.TargetApplicationOrTechnology" maxlength="200" placeholder="Blazor Server, LedgerCore, EF Core" />
+                    </div>
+                    <div class="form-group">
+                        <label for="ps-impl-date" class="form-label">Date implemented</label>
+                        <input id="ps-impl-date" type="date" class="form-control"
+                               value="@(_form.DateImplementedUtc?.ToString("yyyy-MM-dd") ?? string.Empty)"
+                               @onchange="OnImplementedDateChanged" />
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="ps-pattern" class="form-label">Related bug pattern</label>
+                        <select id="ps-pattern" class="form-control" value="@(_form.RelatedPatternId?.ToString() ?? string.Empty)" @onchange="OnPatternChanged">
+                            <option value="">-- None --</option>
+                            @foreach (var pat in _patterns)
+                            {
+                                <option value="@pat.Id">@pat.Name</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="ps-cat" class="form-label">Target bug category (for recurrence tracking)</label>
+                        <select id="ps-cat" class="form-control" value="@(_form.TargetCategoryId?.ToString() ?? string.Empty)" @onchange="OnCategoryChanged">
+                            <option value="">-- None --</option>
+                            @foreach (var cat in _categories)
+                            {
+                                <option value="@cat.Id">@cat.GroupName / @cat.Name</option>
+                            }
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="ps-desc" class="form-label">Description</label>
+                    <textarea id="ps-desc" class="form-control" @bind="_form.Description" maxlength="2000"></textarea>
+                </div>
+
+                <div class="form-group">
+                    <label for="ps-action" class="form-label form-label-required">Recommended action</label>
+                    <textarea id="ps-action" class="form-control" @bind="_form.RecommendedAction" required maxlength="3000"></textarea>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="ps-verify" class="form-label">Verification method</label>
+                        <textarea id="ps-verify" class="form-control" @bind="_form.VerificationMethod" maxlength="1000"></textarea>
+                    </div>
+                    <div class="form-group">
+                        <label for="ps-evidence" class="form-label">Evidence of implementation</label>
+                        <textarea id="ps-evidence" class="form-control" @bind="_form.ImplementationEvidence" maxlength="2000"></textarea>
+                    </div>
+                </div>
+
+                <div class="form-actions">
+                    <button type="button" class="btn btn-outline" @onclick="CancelForm">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save strategy</button>
+                </div>
+            </form>
+        </div>
+    </section>
+}
+
+<section class="panel">
+    <div class="panel-body">
+        <div class="form-row">
+            <div class="form-group">
+                <label for="flt-ps-q" class="form-label">Search</label>
+                <input id="flt-ps-q" type="search" class="form-control" @bind="_filter.SearchText" @bind:after="LoadAsync" placeholder="Search title, action, technology..." />
+            </div>
+            <div class="form-group">
+                <label for="flt-ps-type" class="form-label">Strategy type</label>
+                <select id="flt-ps-type" class="form-control" value="@(_filter.StrategyType?.ToString() ?? string.Empty)" @onchange="OnFilterTypeChanged">
+                    <option value="">All types</option>
+                    @foreach (var st in Enum.GetValues<PreventionStrategyType>())
+                    {
+                        <option value="@st">@st</option>
+                    }
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="flt-ps-status" class="form-label">Status</label>
+                <select id="flt-ps-status" class="form-control" value="@(_filter.Status?.ToString() ?? string.Empty)" @onchange="OnFilterStatusChanged">
+                    <option value="">All statuses</option>
+                    @foreach (var s in Enum.GetValues<PreventionStatus>())
+                    {
+                        <option value="@s">@s</option>
+                    }
+                </select>
+            </div>
+        </div>
+    </div>
+</section>
+
+<div class="grid-container">
+    <QuickGrid Items="_strategies.AsQueryable()" Class="table-striped">
+        <TemplateColumn Title="Strategy" SortBy="@(GridSort<PreventionStrategyDto>.ByAscending(s => s.Title))">
+            <div class="strat-title-cell">
+                <strong>@context.Title</strong>
+                <span class="strat-sub">@context.RecommendedAction</span>
+                @if (!string.IsNullOrWhiteSpace(context.ImplementationEvidence))
+                {
+                    <span class="strat-evidence">Evidence: @context.ImplementationEvidence</span>
+                }
+            </div>
+        </TemplateColumn>
+        <PropertyColumn Property="@(s => s.StrategyType)" Title="Type" Sortable="true" />
+        <TemplateColumn Title="Target">
+            <span>@(context.TargetApplicationOrTechnology ?? context.TargetCategoryName ?? "General")</span>
+        </TemplateColumn>
+        <TemplateColumn Title="Priority" SortBy="@(GridSort<PreventionStrategyDto>.ByDescending(s => s.Priority))">
+            <span class="badge @PriorityClass(context.Priority)">@context.Priority</span>
+        </TemplateColumn>
+        <PropertyColumn Property="@(s => s.Status)" Title="Status" Sortable="true" />
+        <TemplateColumn Title="Post-Impl Recurrence">
+            @if (context.DateImplementedUtc is null)
+            {
+                <span class="badge badge-neutral">Not implemented</span>
+            }
+            else if (context.RecurrenceCountSinceImplementation == 0)
+            {
+                <span class="badge badge-primary">0 recurrences</span>
+            }
+            else
+            {
+                <span class="badge badge-critical tabular" title="@string.Join(", ", context.RecurringBugCodesSinceImplementation)">
+                    @context.RecurrenceCountSinceImplementation recurred (@string.Join(", ", context.RecurringBugCodesSinceImplementation.Take(2)))
+                </span>
+            }
+        </TemplateColumn>
+        <TemplateColumn Title="Actions">
+            <button type="button" class="btn btn-outline btn-sm" @onclick="() => StartEdit(context)">Edit</button>
+        </TemplateColumn>
+    </QuickGrid>
+</div>
+
+<HarnessWorkbench />
+
+@code {
+    [SupplyParameterFromQuery] public Guid? PatternId { get; set; }
+
+    private readonly PreventionFilter _filter = new();
+    private IReadOnlyList<PreventionStrategyDto> _strategies = Array.Empty<PreventionStrategyDto>();
+    private IReadOnlyList<BugPatternDto> _patterns = Array.Empty<BugPatternDto>();
+    private IReadOnlyList<CategoryDto> _categories = Array.Empty<CategoryDto>();
+    private bool _showForm;
+    private Guid? _editingId;
+    private PreventionUpsertRequest _form = new();
+    private string? _feedback;
+    private IReadOnlyList<string> _errors = Array.Empty<string>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        _patterns = await PatternService.GetPatternsAsync(includeDismissed: false, includeMerged: false);
+        _categories = await CategoryService.GetAllAsync(includeInactive: true);
+        await LoadAsync();
+
+        if (PatternId.HasValue)
+        {
+            var matchedPattern = _patterns.FirstOrDefault(p => p.Id == PatternId.Value);
+            StartCreate();
+            _form.RelatedPatternId = PatternId;
+            if (matchedPattern is not null)
+            {
+                _form.Title = $"Prevent: {matchedPattern.Name}";
+                _form.RecommendedAction = matchedPattern.RecommendedPreventionSummary;
+                _form.TargetApplicationOrTechnology = string.Join(", ", matchedPattern.AffectedApplications);
+                _form.SupportingBugIds = matchedPattern.RelatedBugs.Select(b => b.BugId).ToList();
+            }
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _strategies = await PreventionService.GetAllAsync(_filter);
+    }
+
+    private void StartCreate()
+    {
+        _editingId = null;
+        _form = new PreventionUpsertRequest();
+        _errors = Array.Empty<string>();
+        _feedback = null;
+        _showForm = true;
+    }
+
+    private void StartEdit(PreventionStrategyDto item)
+    {
+        _editingId = item.Id;
+        _form = new PreventionUpsertRequest
+        {
+            Title = item.Title,
+            Description = item.Description,
+            StrategyType = item.StrategyType,
+            RelatedPatternId = item.RelatedPatternId,
+            TargetCategoryId = item.TargetCategoryId,
+            RecommendedAction = item.RecommendedAction,
+            TargetApplicationOrTechnology = item.TargetApplicationOrTechnology,
+            Priority = item.Priority,
+            Status = item.Status,
+            DateImplementedUtc = item.DateImplementedUtc,
+            VerificationMethod = item.VerificationMethod,
+            ImplementationEvidence = item.ImplementationEvidence,
+            SupportingBugIds = item.SupportingBugs.Select(b => b.BugId).ToList(),
+            IsAiSuggested = item.IsAiSuggested
+        };
+        _errors = Array.Empty<string>();
+        _feedback = null;
+        _showForm = true;
+    }
+
+    private void CancelForm()
+    {
+        _showForm = false;
+        _editingId = null;
+        _errors = Array.Empty<string>();
+    }
+
+    private async Task SaveAsync()
+    {
+        _errors = Array.Empty<string>();
+        _feedback = null;
+
+        var res = _editingId.HasValue
+            ? await PreventionService.UpdateAsync(_editingId.Value, _form)
+            : await PreventionService.CreateAsync(_form);
+
+        if (!res.Succeeded)
+        {
+            _errors = res.Errors;
+            return;
+        }
+
+        _feedback = _editingId.HasValue ? "Prevention strategy updated." : "Prevention strategy created.";
+        _showForm = false;
+        _editingId = null;
+        await LoadAsync();
+    }
+
+    private void OnPatternChanged(ChangeEventArgs e) =>
+        _form.RelatedPatternId = Guid.TryParse(e.Value?.ToString(), out var id) ? id : null;
+
+    private void OnCategoryChanged(ChangeEventArgs e) =>
+        _form.TargetCategoryId = Guid.TryParse(e.Value?.ToString(), out var id) ? id : null;
+
+    private void OnImplementedDateChanged(ChangeEventArgs e) =>
+        _form.DateImplementedUtc = DateTime.TryParse(e.Value?.ToString(), out var dt) ? DateTime.SpecifyKind(dt, DateTimeKind.Utc) : null;
+
+    private async Task OnFilterTypeChanged(ChangeEventArgs e)
+    {
+        _filter.StrategyType = Enum.TryParse<PreventionStrategyType>(e.Value?.ToString(), out var val) ? val : null;
+        await LoadAsync();
+    }
+
+    private async Task OnFilterStatusChanged(ChangeEventArgs e)
+    {
+        _filter.Status = Enum.TryParse<PreventionStatus>(e.Value?.ToString(), out var val) ? val : null;
+        await LoadAsync();
+    }
+
+    private static string PriorityClass(PreventionPriority priority) => priority switch
+    {
+        PreventionPriority.Critical => "badge-critical",
+        PreventionPriority.High => "badge-high",
+        PreventionPriority.Medium => "badge-medium",
+        _ => "badge-low"
+    };
+}

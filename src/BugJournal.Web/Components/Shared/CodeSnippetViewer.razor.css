@@ -1,0 +1,76 @@
+.code-viewer {
+    border: 1px solid var(--code-border);
+    border-radius: var(--radius-sm);
+    background-color: var(--code-bg);
+    overflow: hidden;
+}
+
+.code-viewer-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-xs) var(--spacing-md);
+    background-color: var(--code-header-bg);
+    border-bottom: 1px solid var(--code-border);
+}
+
+.code-viewer-title {
+    font-size: var(--font-size-xs);
+    font-weight: 600;
+    color: var(--color-text-secondary);
+}
+
+.code-viewer-meta {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+.code-pre {
+    margin: 0;
+    padding: var(--spacing-sm) 0;
+    overflow-x: auto;
+    font-size: var(--font-size-xs);
+    line-height: 1.55;
+}
+
+.code-line {
+    display: flex;
+    padding: 0 var(--spacing-md);
+}
+
+.code-line-number {
+    width: var(--spacing-xl);
+    flex-shrink: 0;
+    color: var(--code-line-num);
+    user-select: none;
+    text-align: right;
+    padding-right: var(--spacing-sm);
+}
+
+.code-line-content {
+    white-space: pre;
+}
+
+.tok-kw {
+    color: var(--tok-kw);
+    font-weight: 600;
+}
+
+.tok-type {
+    color: var(--tok-type);
+}
+
+.tok-str {
+    color: var(--tok-str);
+}
+
+.tok-num {
+    color: var(--tok-num);
+}
+
+.tok-comment {
+    color: var(--tok-comment);
+    font-style: italic;
+}

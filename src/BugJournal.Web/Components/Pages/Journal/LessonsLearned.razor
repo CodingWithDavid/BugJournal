@@ -1,0 +1,177 @@
+@page "/lessons"
+@attribute [Authorize]
+@inject ILessonsService LessonsService
+@inject IBugService BugService
+@inject ICategoryService CategoryService
+@inject IJSRuntime JsRuntime
+
+<PageTitle>Lessons Learned — Bug Journal</PageTitle>
+
+<PageHeader Title="Lessons Learned"
+            Subtitle="Distilled engineering takeaways, recommended test cases, code review checks, and AI harness guidance from real production incidents." />
+
+<section class="panel">
+    <div class="panel-body">
+        <div class="form-row">
+            <div class="form-group">
+                <label for="les-search" class="form-label">Search lessons</label>
+                <input id="les-search" type="search" class="form-control" @bind="_filter.SearchText" @bind:after="LoadAsync"
+                       placeholder="Search takeaways, practices, review checks, AI instructions..." />
+            </div>
+            <div class="form-group">
+                <label for="les-app" class="form-label">Application</label>
+                <select id="les-app" class="form-control" @bind="_filter.ApplicationName" @bind:after="LoadAsync">
+                    <option value="">All applications</option>
+                    @foreach (var app in _facets.Applications)
+                    {
+                        <option value="@app">@app</option>
+                    }
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="les-tech" class="form-label">Technology</label>
+                <select id="les-tech" class="form-control" @bind="_filter.Technology" @bind:after="LoadAsync">
+                    <option value="">All technologies</option>
+                    @foreach (var tech in _facets.Technologies)
+                    {
+                        <option value="@tech">@tech</option>
+                    }
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="les-cat" class="form-label">Category</label>
+                <select id="les-cat" class="form-control" value="@(_filter.CategoryId?.ToString() ?? string.Empty)" @onchange="OnCategoryChanged">
+                    <option value="">All categories</option>
+                    @foreach (var cat in _categories)
+                    {
+                        <option value="@cat.Id">@cat.Name</option>
+                    }
+                </select>
+            </div>
+        </div>
+    </div>
+</section>
+
+@if (!string.IsNullOrWhiteSpace(_copiedNotice))
+{
+    <div class="alert alert-success">@_copiedNotice</div>
+}
+
+@if (_loading)
+{
+    <div class="panel"><div class="panel-body">Loading lessons learned...</div></div>
+}
+else if (_lessons.Count == 0)
+{
+    <div class="panel"><div class="panel-body">No lessons learned match the current filters.</div></div>
+}
+else
+{
+    <div class="lessons-grid">
+        @foreach (var item in _lessons)
+        {
+            <article class="panel lesson-card">
+                <div class="panel-header">
+                    <div class="lesson-head">
+                        <a href="@($"/bugs/{item.BugId}")" class="lesson-title">
+                            <span class="mono">@item.BugCode</span> · @item.BugTitle
+                        </a>
+                        <div class="lesson-meta">
+                            <SeverityBadge Severity="item.Severity" />
+                            <span class="badge badge-neutral">@item.ApplicationName</span>
+                            @if (!string.IsNullOrWhiteSpace(item.PrimaryCategoryName))
+                            {
+                                <span class="badge badge-primary">@item.PrimaryCategoryName</span>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(item.TechnologyFramework))
+                            {
+                                <span class="badge badge-neutral">@item.TechnologyFramework</span>
+                            }
+                        </div>
+                    </div>
+                    <span class="tabular date-label">@item.DateDiscoveredUtc.ToString("yyyy-MM-dd")</span>
+                </div>
+                <div class="panel-body lesson-body">
+                    @if (!string.IsNullOrWhiteSpace(item.WhatILearned))
+                    {
+                        <div><span class="sec-k">What I learned</span><p class="sec-p">@item.WhatILearned</p></div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(item.HowToPrevent))
+                    {
+                        <div><span class="sec-k">How to prevent</span><p class="sec-p">@item.HowToPrevent</p></div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(item.RecommendedCodingPractice))
+                    {
+                        <div><span class="sec-k">Recommended coding practice</span><p class="sec-p">@item.RecommendedCodingPractice</p></div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(item.RecommendedTestCases))
+                    {
+                        <div><span class="sec-k">Recommended test cases</span><p class="sec-p">@item.RecommendedTestCases</p></div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(item.RecommendedCodeReviewChecks))
+                    {
+                        <div><span class="sec-k">Code review checks</span><p class="sec-p">@item.RecommendedCodeReviewChecks</p></div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(item.RecommendedAiInstructions))
+                    {
+                        <div class="ai-box">
+                            <div class="ai-box-head">
+                                <span class="sec-k">Recommended AI instruction</span>
+                                <button type="button" class="btn btn-outline btn-sm" @onclick="() => CopyAsync(item.RecommendedAiInstructions!)">
+                                    Copy
+                                </button>
+                            </div>
+                            <p class="sec-p">@item.RecommendedAiInstructions</p>
+                        </div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(item.RecommendedAgentOrSkillChanges))
+                    {
+                        <div><span class="sec-k">Agent or skill changes</span><p class="sec-p">@item.RecommendedAgentOrSkillChanges</p></div>
+                    }
+                </div>
+            </article>
+        }
+    </div>
+}
+
+@code {
+    private readonly LessonsFilter _filter = new();
+    private IReadOnlyList<LessonLearnedDto> _lessons = Array.Empty<LessonLearnedDto>();
+    private BugFilterFacetsDto _facets = new(Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>());
+    private IReadOnlyList<CategoryDto> _categories = Array.Empty<CategoryDto>();
+    private bool _loading = true;
+    private string? _copiedNotice;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _facets = await BugService.GetFilterFacetsAsync();
+        _categories = await CategoryService.GetAllAsync(includeInactive: true);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _lessons = await LessonsService.GetLessonsAsync(_filter);
+        _loading = false;
+    }
+
+    private async Task OnCategoryChanged(ChangeEventArgs e)
+    {
+        _filter.CategoryId = Guid.TryParse(e.Value?.ToString(), out var id) ? id : null;
+        await LoadAsync();
+    }
+
+    private async Task CopyAsync(string text)
+    {
+        try
+        {
+            await JsRuntime.InvokeVoidAsync("bugJournal.copyText", text);
+            _copiedNotice = "Copied AI instruction to clipboard.";
+        }
+        catch (JSException)
+        {
+            _copiedNotice = "Clipboard unavailable.";
+        }
+    }
+}

@@ -1,0 +1,354 @@
+@page "/patterns"
+@attribute [Authorize]
+@inject IPatternAnalysisService PatternService
+@inject IAiAnalysisService AiAnalysisService
+
+<PageTitle>Pattern Analysis — Bug Journal</PageTitle>
+
+<PageHeader Title="Pattern Analysis"
+            Subtitle="Deterministic statistical detection of recurring categories, root causes, escape points, and post-prevention recurrences.">
+    <Actions>
+        <button type="button" class="btn btn-primary" @onclick="RunAnalysisAsync" disabled="@_running">
+            @(_running ? "Running analysis..." : "Run statistical analysis")
+        </button>
+    </Actions>
+</PageHeader>
+
+@if (!string.IsNullOrWhiteSpace(_message))
+{
+    <div class="alert alert-success">@_message</div>
+}
+
+@if (_errors.Count > 0)
+{
+    <div class="alert alert-error" role="alert">
+        @foreach (var err in _errors)
+        {
+            <div>@err</div>
+        }
+    </div>
+}
+
+<section class="panel">
+    <div class="panel-body filter-strip">
+        <label class="inline-check">
+            <input type="checkbox" @bind="_includeDismissed" @bind:after="LoadAsync" />
+            <span>Show dismissed patterns</span>
+        </label>
+        <label class="inline-check">
+            <input type="checkbox" @bind="_includeMerged" @bind:after="LoadAsync" />
+            <span>Show merged patterns</span>
+        </label>
+        <span class="badge badge-neutral">Observed Correlation = statistical grouping</span>
+        <span class="badge badge-primary">Confirmed Root Cause = verified causal evidence</span>
+    </div>
+</section>
+
+<section class="panel">
+    <div class="panel-header">
+        <div>
+            <h2>Optional AI-Assisted Cross-Category Discovery</h2>
+            <span class="badge badge-ai">@(_aiStatus?.Enabled == true ? $"{_aiStatus.Provider} / {_aiStatus.ModelName}" : "Disabled (Deterministic Mode)")</span>
+        </div>
+        @if (_aiStatus?.Enabled == true)
+        {
+            <button type="button" class="btn btn-outline btn-sm" @onclick="RunAiDiscoveryAsync" disabled="@_aiRunning">
+                @(_aiRunning ? "Running AI discovery..." : "Discover cross-category insights")
+            </button>
+        }
+    </div>
+    <div class="panel-body stack-md">
+        <p class="pattern-desc">@_aiStatus?.StatusMessage</p>
+        @if (_aiStatus?.Enabled == true && _aiStatus.IsExternalEndpoint)
+        {
+            <label class="inline-check">
+                <input type="checkbox" @bind="_aiExplicitConsent" />
+                <span>I authorize sending secret-redacted bug summaries to the configured external AI endpoint.</span>
+            </label>
+        }
+        @if (_aiInsights.Count > 0)
+        {
+            @foreach (var insight in _aiInsights)
+            {
+                <div class="recommendation-box">
+                    <div class="mistake-head">
+                        <strong>@insight.Title</strong>
+                        <span class="badge badge-ai">AI-generated · Evidence: @string.Join(", ", insight.SupportingBugCodes)</span>
+                    </div>
+                    <p class="pattern-desc">@insight.Summary</p>
+                    <p class="meta-k">@insight.ProvenanceNote</p>
+                </div>
+            }
+        }
+    </div>
+</section>
+
+@if (_recurringMistakes.Count > 0)
+{
+    <section class="panel">
+        <div class="panel-header">
+            <h2>Recurring mistakes despite prior lessons or prevention</h2>
+            <span class="badge badge-critical tabular">@_recurringMistakes.Count alert(s)</span>
+        </div>
+        <div class="panel-body stack-md">
+            @foreach (var mistake in _recurringMistakes)
+            {
+                <div class="mistake-card">
+                    <div class="mistake-head">
+                        <strong>@mistake.Title</strong>
+                        <span class="badge badge-critical tabular">
+                            @mistake.OccurrencesAfterDocumentationOrPrevention post-action recurrence(s)
+                        </span>
+                    </div>
+                    <p class="mistake-body">@mistake.RecommendedAction</p>
+                    <div class="meta-chips">
+                        <span class="badge badge-neutral">@mistake.MistakeBasis</span>
+                        <span class="badge badge-neutral">Bugs: @string.Join(", ", mistake.SupportingBugCodes)</span>
+                        <span class="badge badge-neutral">Apps: @string.Join(", ", mistake.AffectedApplications)</span>
+                    </div>
+                </div>
+            }
+        </div>
+    </section>
+}
+
+@if (_loading)
+{
+    <div class="panel"><div class="panel-body">Loading patterns...</div></div>
+}
+else if (_patterns.Count == 0)
+{
+    <div class="panel">
+        <div class="panel-body">
+            <p>No patterns detected yet. Click <strong>Run statistical analysis</strong> after logging at least two production bugs.</p>
+        </div>
+    </div>
+}
+else
+{
+    <div class="pattern-list">
+        @foreach (var pat in _patterns)
+        {
+            <article class="panel pattern-card">
+                <div class="panel-header">
+                    <div class="pattern-title-block">
+                        <h3>@pat.Name</h3>
+                        <div class="meta-chips">
+                            <span class="badge badge-neutral">@pat.PatternType</span>
+                            <span class="badge @(pat.EvidenceKind == PatternEvidenceKind.ConfirmedRootCause ? "badge-primary" : "badge-neutral")">
+                                @(pat.EvidenceKind == PatternEvidenceKind.ConfirmedRootCause ? "Confirmed Root Cause" : "Observed Correlation")
+                            </span>
+                            <span class="badge @GetReviewStatusClass(pat.ReviewStatus)">@pat.ReviewStatus</span>
+                            @if (pat.IsAiGenerated)
+                            {
+                                <span class="badge badge-ai">AI-discovered</span>
+                            }
+                            else
+                            {
+                                <span class="badge badge-neutral">Deterministic</span>
+                            }
+                        </div>
+                    </div>
+                    <span class="occurrence-pill tabular">@pat.OccurrenceCount occurrences</span>
+                </div>
+
+                <div class="panel-body stack-md">
+                    <p class="pattern-desc">@pat.Description</p>
+
+                    <div class="pattern-meta-grid">
+                        <div>
+                            <span class="meta-k">Affected applications</span>
+                            <span class="meta-v">@(pat.AffectedApplications.Count > 0 ? string.Join(", ", pat.AffectedApplications) : "—")</span>
+                        </div>
+                        <div>
+                            <span class="meta-k">First occurrence</span>
+                            <span class="meta-v tabular">@pat.FirstOccurrenceUtc.ToString("yyyy-MM-dd")</span>
+                        </div>
+                        <div>
+                            <span class="meta-k">Most recent</span>
+                            <span class="meta-v tabular">@pat.MostRecentOccurrenceUtc.ToString("yyyy-MM-dd")</span>
+                        </div>
+                        <div>
+                            <span class="meta-k">Severity distribution</span>
+                            <span class="meta-v tabular">
+                                @string.Join(" · ", pat.SeverityDistribution.Select(kv => $"{kv.Key}: {kv.Value}"))
+                            </span>
+                        </div>
+                    </div>
+
+                    <div class="recommendation-box">
+                        <span class="meta-k">Recommended prevention strategy</span>
+                        <p class="pattern-desc">@pat.RecommendedPreventionSummary</p>
+                    </div>
+
+                    <div>
+                        <span class="meta-k">Supporting bug entries</span>
+                        <div class="bug-chip-list">
+                            @foreach (var bug in pat.RelatedBugs)
+                            {
+                                <a href="@($"/bugs/{bug.BugId}")" class="bug-ref-chip">
+                                    <span class="mono">@bug.BugCode</span>
+                                    <span>@bug.Title</span>
+                                </a>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="pattern-actions">
+                        <button type="button" class="btn btn-primary btn-sm"
+                                @onclick="() => ReviewAsync(pat.Id, PatternReviewStatus.Confirmed, PatternEvidenceKind.ConfirmedRootCause)">
+                            Confirm root cause
+                        </button>
+                        <button type="button" class="btn btn-outline btn-sm"
+                                @onclick="() => ReviewAsync(pat.Id, PatternReviewStatus.Confirmed, PatternEvidenceKind.ObservedCorrelation)">
+                            Confirm as correlation
+                        </button>
+                        <button type="button" class="btn btn-outline btn-sm"
+                                @onclick="() => ReviewAsync(pat.Id, PatternReviewStatus.Dismissed, pat.EvidenceKind)">
+                            Dismiss
+                        </button>
+                        <a href="@($"/preventions?patternId={pat.Id}")" class="btn btn-outline btn-sm">
+                            Create prevention strategy
+                        </a>
+
+                        @if (_patterns.Count > 1 && pat.ReviewStatus != PatternReviewStatus.Merged)
+                        {
+                            <div class="merge-inline">
+                                <select class="form-control merge-select"
+                                        aria-label="Select target pattern to merge into"
+                                        value="@GetMergeTarget(pat.Id)"
+                                        @onchange="(e) => SetMergeTarget(pat.Id, e.Value?.ToString())">
+                                    <option value="">Merge into...</option>
+                                    @foreach (var target in _patterns.Where(x => x.Id != pat.Id && x.ReviewStatus != PatternReviewStatus.Merged))
+                                    {
+                                        <option value="@target.Id">@target.Name</option>
+                                    }
+                                </select>
+                                <button type="button" class="btn btn-outline btn-sm"
+                                        disabled="@string.IsNullOrEmpty(GetMergeTarget(pat.Id))"
+                                        @onclick="() => MergeAsync(pat.Id)">
+                                    Merge
+                                </button>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </article>
+        }
+    </div>
+}
+
+@code {
+    private bool _loading = true;
+    private bool _running;
+    private bool _includeDismissed;
+    private bool _includeMerged;
+    private string? _message;
+    private IReadOnlyList<string> _errors = Array.Empty<string>();
+    private IReadOnlyList<BugPatternDto> _patterns = Array.Empty<BugPatternDto>();
+    private IReadOnlyList<RecurringMistakeDto> _recurringMistakes = Array.Empty<RecurringMistakeDto>();
+    private readonly Dictionary<Guid, string> _mergeTargets = new();
+    private AiStatusDto? _aiStatus;
+    private bool _aiRunning;
+    private bool _aiExplicitConsent;
+    private IReadOnlyList<AiInsightDto> _aiInsights = Array.Empty<AiInsightDto>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        _aiStatus = AiAnalysisService.GetStatus();
+        await LoadAsync();
+    }
+
+    private async Task RunAiDiscoveryAsync()
+    {
+        _aiRunning = true;
+        _errors = Array.Empty<string>();
+        try
+        {
+            var res = await AiAnalysisService.DiscoverCrossCategoryInsightsAsync(_aiExplicitConsent);
+            if (!res.Succeeded || res.Data is null)
+            {
+                _errors = res.Errors;
+                return;
+            }
+
+            _aiInsights = res.Data;
+        }
+        finally
+        {
+            _aiRunning = false;
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _patterns = await PatternService.GetPatternsAsync(_includeDismissed, _includeMerged);
+        _recurringMistakes = await PatternService.GetRecurringMistakesAsync();
+        _loading = false;
+    }
+
+    private async Task RunAnalysisAsync()
+    {
+        _running = true;
+        _message = null;
+        _errors = Array.Empty<string>();
+        try
+        {
+            await PatternService.RunDeterministicAnalysisAsync();
+            await LoadAsync();
+            _message = $"Deterministic statistical analysis completed. {_patterns.Count} active pattern(s) identified.";
+        }
+        finally
+        {
+            _running = false;
+        }
+    }
+
+    private async Task ReviewAsync(Guid id, PatternReviewStatus status, PatternEvidenceKind evidence)
+    {
+        _errors = Array.Empty<string>();
+        var res = await PatternService.ReviewPatternAsync(id, status, evidence);
+        if (!res.Succeeded)
+        {
+            _errors = res.Errors;
+            return;
+        }
+
+        _message = $"Pattern updated to {status} ({evidence}).";
+        await LoadAsync();
+    }
+
+    private async Task MergeAsync(Guid sourceId)
+    {
+        if (!_mergeTargets.TryGetValue(sourceId, out var raw) || !Guid.TryParse(raw, out var targetId))
+        {
+            return;
+        }
+
+        var res = await PatternService.MergePatternsAsync(sourceId, targetId);
+        if (!res.Succeeded)
+        {
+            _errors = res.Errors;
+            return;
+        }
+
+        _mergeTargets.Remove(sourceId);
+        _message = "Patterns merged successfully.";
+        await LoadAsync();
+    }
+
+    private string GetMergeTarget(Guid sourceId) =>
+        _mergeTargets.TryGetValue(sourceId, out var v) ? v : string.Empty;
+
+    private void SetMergeTarget(Guid sourceId, string? target) =>
+        _mergeTargets[sourceId] = target ?? string.Empty;
+
+    private static string GetReviewStatusClass(PatternReviewStatus status) => status switch
+    {
+        PatternReviewStatus.Confirmed => "badge-primary",
+        PatternReviewStatus.Dismissed => "badge-neutral",
+        PatternReviewStatus.Merged => "badge-info",
+        _ => "badge-high"
+    };
+}

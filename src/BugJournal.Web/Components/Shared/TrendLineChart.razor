@@ -1,0 +1,75 @@
+@using System.Globalization
+
+<div class="chart-panel panel">
+    <div class="chart-header">
+        <h3>@Title</h3>
+        @if (_activePoint is not null)
+        {
+            <span class="badge badge-primary tabular">@_activePoint.Label: @_activePoint.Value</span>
+        }
+    </div>
+    <div class="chart-body">
+        @if (Data.Count == 0)
+        {
+            <p class="chart-empty">No time-series data for current filters.</p>
+        }
+        else
+        {
+            <svg viewBox="0 0 560 190" class="trend-svg" role="img" aria-label="@Title">
+                @for (var i = 0; i <= 3; i++)
+                {
+                    var y = 20 + i * 45;
+                    <line x1="36" y1="@y" x2="540" y2="@y" class="trend-grid-line" />
+                }
+
+                @if (Data.Count > 1)
+                {
+                    <polyline points="@PolylinePoints" class="trend-line @LineToneClass" />
+                }
+
+                @for (var i = 0; i < Data.Count; i++)
+                {
+                    var pt = Data[i];
+                    var cx = GetX(i);
+                    var cy = GetY(pt.Value);
+                    <g class="trend-point-group" @onclick="() => _activePoint = pt">
+                        <circle cx="@F(cx)" cy="@F(cy)" r="5" class="trend-dot @DotToneClass">
+                            <title>@pt.Label: @pt.Value</title>
+                        </circle>
+                        <text x="@F(cx)" y="176" text-anchor="middle" class="trend-axis-label">@pt.Label</text>
+                        <text x="@F(cx)" y="@F(cy - 10)" text-anchor="middle" class="trend-value-label">@pt.Value</text>
+                    </g>
+                }
+            </svg>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter] public IReadOnlyList<ChartPointDto> Data { get; set; } = Array.Empty<ChartPointDto>();
+    [Parameter] public string Tone { get; set; } = "primary";
+
+    private ChartPointDto? _activePoint;
+
+    private int MaxVal => Data.Count == 0 ? 1 : Math.Max(1, Data.Max(d => d.Value));
+
+    private double GetX(int index)
+    {
+        if (Data.Count <= 1)
+        {
+            return 288;
+        }
+        return 52 + (472.0 * index / (Data.Count - 1));
+    }
+
+    private double GetY(int value) => 155.0 - ((double)value / MaxVal * 125.0);
+
+    private string PolylinePoints =>
+        string.Join(" ", Data.Select((pt, idx) => $"{F(GetX(idx))},{F(GetY(pt.Value))}"));
+
+    private string LineToneClass => Tone == "warning" ? "trend-line-warning" : "trend-line-primary";
+    private string DotToneClass => Tone == "warning" ? "trend-dot-warning" : "trend-dot-primary";
+
+    private static string F(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+}

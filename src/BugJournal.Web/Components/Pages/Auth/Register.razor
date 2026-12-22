@@ -1,0 +1,54 @@
+@page "/account/register"
+@attribute [AllowAnonymous]
+@layout AuthLayout
+
+<PageTitle>Create Account — Bug Journal</PageTitle>
+
+<div class="auth-form-container">
+    <h2>Create account</h2>
+
+    @if (!string.IsNullOrWhiteSpace(Error))
+    {
+        <div class="alert alert-error" role="alert">
+            @(Error == "validation"
+                ? "Enter a valid email and matching passwords."
+                : "Could not create account. Ensure the email is unique and password has at least 8 characters with upper, lower, and a digit.")
+        </div>
+    }
+
+    <form method="post" action="/account/register-submit" class="auth-form">
+        <AntiforgeryToken />
+
+        <div class="form-group">
+            <label for="reg-name" class="form-label form-label-required">Display name</label>
+            <input id="reg-name" name="displayName" type="text" class="form-control" required maxlength="120" />
+        </div>
+
+        <div class="form-group">
+            <label for="reg-email" class="form-label form-label-required">Email address</label>
+            <input id="reg-email" name="email" type="email" class="form-control" required maxlength="256" autocomplete="username" />
+        </div>
+
+        <div class="form-group">
+            <label for="reg-password" class="form-label form-label-required">Password</label>
+            <input id="reg-password" name="password" type="password" class="form-control" required minlength="8" maxlength="128" autocomplete="new-password" />
+            <span class="form-help">Minimum 8 characters with uppercase, lowercase, and a number.</span>
+        </div>
+
+        <div class="form-group">
+            <label for="reg-confirm" class="form-label form-label-required">Confirm password</label>
+            <input id="reg-confirm" name="confirmPassword" type="password" class="form-control" required minlength="8" maxlength="128" autocomplete="new-password" />
+        </div>
+
+        <button type="submit" class="btn btn-primary submit-btn">Create account</button>
+    </form>
+
+    <p class="auth-switch">
+        Already have an account? <a href="/account/login">Sign in</a>
+    </p>
+</div>
+
+@code {
+    [SupplyParameterFromQuery]
+    private string? Error { get; set; }
+}

@@ -1,0 +1,674 @@
+@inject IBugService BugService
+@inject ICategoryService CategoryService
+
+<form @onsubmit="HandleSubmitAsync" @onsubmit:preventDefault class="bug-editor-form">
+    <AntiforgeryToken />
+
+    @if (_validationErrors.Count > 0)
+    {
+        <div class="alert alert-error" role="alert">
+            <strong>Please fix the following before saving:</strong>
+            <ul class="error-list">
+                @foreach (var err in _validationErrors)
+                {
+                    <li>@err</li>
+                }
+            </ul>
+        </div>
+    }
+
+    <SensitiveDataBanner Findings="_sensitiveFindings" OnRedactRequested="ApplyLocalRedaction" />
+
+    <div class="mode-bar">
+        <div class="mode-tabs" role="tablist" aria-label="Capture depth">
+            <button type="button"
+                    class="mode-tab @(!_expandedMode ? "mode-tab-active" : "")"
+                    @onclick="() => _expandedMode = false">
+                Quick capture (&lt; 1 min)
+            </button>
+            <button type="button"
+                    class="mode-tab @(_expandedMode ? "mode-tab-active" : "")"
+                    @onclick="() => _expandedMode = true">
+                Full postmortem analysis
+            </button>
+        </div>
+
+        <div class="mode-actions">
+            <button type="button" class="btn btn-outline btn-sm" @onclick="RunSensitiveScanAsync">
+                Scan for secrets / PII
+            </button>
+            <label class="inline-checkbox">
+                <input type="checkbox" @bind="Model.AutoRedactSensitiveData" />
+                <span>Auto-redact secrets on save</span>
+            </label>
+        </div>
+    </div>
+
+    <section class="panel">
+        <div class="panel-header">
+            <h2>Core defect record</h2>
+            <span class="badge badge-neutral">Required for quick capture</span>
+        </div>
+        <div class="panel-body section-stack">
+            <div class="form-row">
+                <div class="form-group title-field">
+                    <label for="bug-title" class="form-label form-label-required">Bug title</label>
+                    <input id="bug-title" type="text" class="form-control @(HasFieldError("Title") ? "is-invalid" : "")"
+                           @bind="Model.Title" required maxlength="240"
+                           placeholder="Concise summary of the defect observed in production" />
+                </div>
+
+                <div class="form-group">
+                    <label for="bug-app" class="form-label form-label-required">Application or project</label>
+                    <input id="bug-app" type="text" class="form-control @(HasFieldError("Application") ? "is-invalid" : "")"
+                           @bind="Model.ApplicationName" required maxlength="160"
+                           placeholder="e.g., LedgerCore, PayBridge" />
+                </div>
+            </div>
+
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="bug-severity" class="form-label">Severity</label>
+                    <select id="bug-severity" class="form-control" @bind="Model.Severity">
+                        @foreach (var sev in Enum.GetValues<BugSeverity>())
+                        {
+                            <option value="@sev">@sev</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="bug-status" class="form-label">Status</label>
+                    <select id="bug-status" class="form-control" @bind="Model.Status">
+                        @foreach (var status in Enum.GetValues<BugStatus>())
+                        {
+                            <option value="@status">@status</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="bug-discovered" class="form-label">Date discovered</label>
+                    <input id="bug-discovered" type="date" class="form-control"
+                           value="@Model.DateDiscoveredUtc.ToString("yyyy-MM-dd")"
+                           @onchange="OnDateDiscoveredChanged" />
+                </div>
+
+                <div class="form-group">
+                    <label for="bug-primary-cat" class="form-label">Primary bug category</label>
+                    <select id="bug-primary-cat" class="form-control" value="@(Model.PrimaryCategoryId?.ToString() ?? string.Empty)" @onchange="OnPrimaryCategoryChanged">
+                        <option value="">-- Assign later --</option>
+                        @foreach (var group in _categories.GroupBy(c => c.GroupName))
+                        {
+                            <optgroup label="@group.Key">
+                                @foreach (var cat in group)
+                                {
+                                    <option value="@cat.Id">@cat.Name</option>
+                                }
+                            </optgroup>
+                        }
+                    </select>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="bug-desc" class="form-label">Description</label>
+                <textarea id="bug-desc" class="form-control" @bind="Model.Description" maxlength="8000"
+                          placeholder="What happened in production? You can save now and finish root cause analysis later."></textarea>
+            </div>
+
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="bug-error" class="form-label">Error message</label>
+                    <input id="bug-error" type="text" class="form-control mono" @bind="Model.ErrorMessage" maxlength="4000"
+                           placeholder="Exception type or key failure message" />
+                </div>
+
+                <div class="form-group">
+                    <label for="bug-tags" class="form-label">Tags (comma-separated)</label>
+                    <input id="bug-tags" type="text" class="form-control" @bind="_tagsInput" maxlength="400"
+                           placeholder="blazor, async, null-safety, ef-core" />
+                </div>
+            </div>
+        </div>
+    </section>
+
+    @if (_expandedMode)
+    {
+        <div class="section-nav" role="navigation" aria-label="Postmortem sections">
+            @foreach (var tab in SectionTabs)
+            {
+                <button type="button"
+                        class="section-pill @(_activeSection == tab ? "section-pill-active" : "")"
+                        @onclick="() => _activeSection = tab">
+                    @tab
+                </button>
+            }
+        </div>
+
+        @if (_activeSection == "General & Links")
+        {
+            <section class="panel">
+                <div class="panel-header"><h3>Environment, release, and source references</h3></div>
+                <div class="panel-body section-stack">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="bug-env" class="form-label">Production environment</label>
+                            <input id="bug-env" type="text" class="form-control" @bind="Model.ProductionEnvironment" maxlength="120" placeholder="Production-East, Azure App Service" />
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-version" class="form-label">Application version</label>
+                            <input id="bug-version" type="text" class="form-control mono" @bind="Model.ApplicationVersion" maxlength="80" placeholder="2.4.1" />
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-resolved" class="form-label">Date resolved</label>
+                            <input id="bug-resolved" type="date" class="form-control"
+                                   value="@(Model.DateResolvedUtc?.ToString("yyyy-MM-dd") ?? string.Empty)"
+                                   @onchange="OnDateResolvedChanged" />
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="bug-issue" class="form-label">Related issue / work item URL</label>
+                            <input id="bug-issue" type="url" class="form-control" @bind="Model.RelatedIssueUrl" maxlength="500" placeholder="https://..." />
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-repo" class="form-label">Related repository</label>
+                            <input id="bug-repo" type="text" class="form-control" @bind="Model.RelatedRepository" maxlength="300" placeholder="org/repo-name" />
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="bug-pr" class="form-label">Related pull request</label>
+                            <input id="bug-pr" type="text" class="form-control" @bind="Model.RelatedPullRequest" maxlength="300" placeholder="#418 or PR URL" />
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-file" class="form-label">Related file or component</label>
+                            <input id="bug-file" type="text" class="form-control mono" @bind="Model.RelatedFileOrComponent" maxlength="400" placeholder="Components/Pages/InvoiceDetail.razor" />
+                        </div>
+                    </div>
+                </div>
+            </section>
+        }
+
+        @if (_activeSection == "Technical Details")
+        {
+            <section class="panel">
+                <div class="panel-header"><h3>Technical diagnostics and before/after snippets</h3></div>
+                <div class="panel-body section-stack">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="bug-lang" class="form-label">Programming language</label>
+                            <input id="bug-lang" type="text" class="form-control" @bind="Model.ProgrammingLanguage" maxlength="80" placeholder="C#, TypeScript, SQL" />
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-tech" class="form-label">Technology / framework</label>
+                            <input id="bug-tech" type="text" class="form-control" @bind="Model.TechnologyFramework" maxlength="160" placeholder="Blazor Server .NET 11, EF Core SQLite" />
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-layer" class="form-label">Architectural layer</label>
+                            <select id="bug-layer" class="form-control" @bind="Model.ArchitecturalLayer">
+                                <option value="">-- Select layer --</option>
+                                @foreach (var layer in StandardLayers)
+                                {
+                                    <option value="@layer">@layer</option>
+                                }
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="bug-stack" class="form-label">Stack trace</label>
+                        <textarea id="bug-stack" class="form-control form-control-code" @bind="Model.StackTrace" maxlength="16000"></textarea>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="bug-expected" class="form-label">Expected behavior</label>
+                            <textarea id="bug-expected" class="form-control" @bind="Model.ExpectedBehavior" maxlength="4000"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-actual" class="form-label">Actual behavior</label>
+                            <textarea id="bug-actual" class="form-control" @bind="Model.ActualBehavior" maxlength="4000"></textarea>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="bug-repro" class="form-label">Steps to reproduce</label>
+                        <textarea id="bug-repro" class="form-control" @bind="Model.StepsToReproduce" maxlength="6000"></textarea>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="bug-before" class="form-label">Code snippet before fix</label>
+                            <textarea id="bug-before" class="form-control form-control-code" @bind="Model.CodeSnippetBefore" maxlength="16000"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-after" class="form-label">Code snippet after fix</label>
+                            <textarea id="bug-after" class="form-control form-control-code" @bind="Model.CodeSnippetAfter" maxlength="16000"></textarea>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        }
+
+        @if (_activeSection == "Root Cause Analysis")
+        {
+            <section class="panel">
+                <div class="panel-header"><h3>Root cause and escape analysis</h3></div>
+                <div class="panel-body section-stack">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="bug-origin-phase" class="form-label">Phase where bug originated</label>
+                            <select id="bug-origin-phase" class="form-control" @bind="Model.OriginatedPhase">
+                                <option value="">-- Select phase --</option>
+                                @foreach (var phase in StandardPhases)
+                                {
+                                    <option value="@phase">@phase</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-detect-phase" class="form-label">Phase where bug should have been detected</label>
+                            <select id="bug-detect-phase" class="form-control" @bind="Model.DetectionShouldHaveOccurredPhase">
+                                <option value="">-- Select phase --</option>
+                                @foreach (var phase in StandardPhases)
+                                {
+                                    <option value="@phase">@phase</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-confidence" class="form-label">Root cause confidence</label>
+                            <select id="bug-confidence" class="form-control" @bind="Model.RootCauseConfidence">
+                                @foreach (var conf in Enum.GetValues<RootCauseConfidence>())
+                                {
+                                    <option value="@conf">@conf</option>
+                                }
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="bug-rootcause" class="form-label">Technical root cause</label>
+                        <textarea id="bug-rootcause" class="form-control" @bind="Model.TechnicalRootCause" maxlength="4000"></textarea>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="bug-contrib" class="form-label">Contributing factors</label>
+                        <textarea id="bug-contrib" class="form-control" @bind="Model.ContributingFactors" maxlength="4000"></textarea>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="bug-why-intro" class="form-label">Why the bug was introduced</label>
+                            <textarea id="bug-why-intro" class="form-control" @bind="Model.WhyIntroduced" maxlength="4000"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-why-missed" class="form-label">Why not detected before production</label>
+                            <textarea id="bug-why-missed" class="form-control" @bind="Model.WhyNotDetected" maxlength="4000"></textarea>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <span class="form-label">Secondary bug categories</span>
+                        <div class="secondary-cat-grid">
+                            @foreach (var group in _categories.GroupBy(c => c.GroupName))
+                            {
+                                <div class="secondary-cat-group">
+                                    <strong class="secondary-group-title">@group.Key</strong>
+                                    @foreach (var cat in group)
+                                    {
+                                        var isPrimary = Model.PrimaryCategoryId == cat.Id;
+                                        var isSelected = Model.SecondaryCategoryIds.Contains(cat.Id);
+                                        <label class="cat-check-item @(isPrimary ? "cat-disabled" : "")">
+                                            <input type="checkbox"
+                                                   disabled="@isPrimary"
+                                                   checked="@isSelected"
+                                                   @onchange="(e) => ToggleSecondaryCategory(cat.Id, e.Value is bool b && b)" />
+                                            <span>@cat.Name</span>
+                                        </label>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </div>
+                </div>
+            </section>
+        }
+
+        @if (_activeSection == "Development Context")
+        {
+            <section class="panel">
+                <div class="panel-header"><h3>Authoring, AI harness, and verification context</h3></div>
+                <div class="panel-body section-stack">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="bug-dev-source" class="form-label">Development source</label>
+                            <select id="bug-dev-source" class="form-control" @bind="Model.DevelopmentSource">
+                                @foreach (var src in Enum.GetValues<DevelopmentSource>())
+                                {
+                                    <option value="@src">@src</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-scope" class="form-label">Functionality scope</label>
+                            <select id="bug-scope" class="form-control" @bind="Model.FunctionalityScope">
+                                @foreach (var sc in Enum.GetValues<FunctionalityScope>())
+                                {
+                                    <option value="@sc">@sc</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-workflow" class="form-label">Development workflow / harness</label>
+                            <input id="bug-workflow" type="text" class="form-control" @bind="Model.DevelopmentWorkflow" maxlength="160" />
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="bug-aitool" class="form-label">AI tool used</label>
+                            <input id="bug-aitool" type="text" class="form-control" @bind="Model.AiToolUsed" maxlength="120" placeholder="GitHub Copilot, Antigravity, Cursor" />
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-aimodel" class="form-label">AI model used (if known)</label>
+                            <input id="bug-aimodel" type="text" class="form-control" @bind="Model.AiModelUsed" maxlength="120" />
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-agent" class="form-label">Agent responsible (if applicable)</label>
+                            <input id="bug-agent" type="text" class="form-control" @bind="Model.AgentResponsible" maxlength="120" />
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="bug-ac" class="form-label">Acceptance criteria existed?</label>
+                            <select id="bug-ac" class="form-control" value="@BoolToTriState(Model.HadAcceptanceCriteria)" @onchange="e => Model.HadAcceptanceCriteria = ParseTriState(e.Value?.ToString())">
+                                <option value="">Unknown</option>
+                                <option value="true">Yes</option>
+                                <option value="false">No</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-tests" class="form-label">Automated tests existed?</label>
+                            <select id="bug-tests" class="form-control" value="@BoolToTriState(Model.HadAutomatedTests)" @onchange="e => Model.HadAutomatedTests = ParseTriState(e.Value?.ToString())">
+                                <option value="">Unknown</option>
+                                <option value="true">Yes</option>
+                                <option value="false">No</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-review" class="form-label">Code review performed?</label>
+                            <select id="bug-review" class="form-control" value="@BoolToTriState(Model.HadCodeReview)" @onchange="e => Model.HadCodeReview = ParseTriState(e.Value?.ToString())">
+                                <option value="">Unknown</option>
+                                <option value="true">Yes</option>
+                                <option value="false">No</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        }
+
+        @if (_activeSection == "Production Impact")
+        {
+            <section class="panel">
+                <div class="panel-header"><h3>Operational and user impact</h3></div>
+                <div class="panel-body section-stack">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="bug-user-impact" class="form-label">User impact</label>
+                            <textarea id="bug-user-impact" class="form-control" @bind="Model.UserImpact" maxlength="2000"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-biz-impact" class="form-label">Business impact</label>
+                            <textarea id="bug-biz-impact" class="form-control" @bind="Model.BusinessImpact" maxlength="2000"></textarea>
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="bug-min-diag" class="form-label">Estimated minutes to diagnose</label>
+                            <input id="bug-min-diag" type="number" min="0" max="525600" class="form-control tabular" @bind="Model.EstimatedMinutesToDiagnose" />
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-min-res" class="form-label">Estimated minutes to resolve</label>
+                            <input id="bug-min-res" type="number" min="0" max="525600" class="form-control tabular" @bind="Model.EstimatedMinutesToResolve" />
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-hotfix" class="form-label">Hotfix required?</label>
+                            <select id="bug-hotfix" class="form-control" value="@BoolToTriState(Model.HotfixRequired)" @onchange="e => Model.HotfixRequired = ParseTriState(e.Value?.ToString())">
+                                <option value="">Unknown</option>
+                                <option value="true">Yes</option>
+                                <option value="false">No</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        }
+
+        @if (_activeSection == "Lessons Learned")
+        {
+            <section class="panel">
+                <div class="panel-header"><h3>Lessons learned and harness improvements</h3></div>
+                <div class="panel-body section-stack">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="bug-learned" class="form-label">What I learned from this bug</label>
+                            <textarea id="bug-learned" class="form-control" @bind="Model.WhatILearned" maxlength="4000"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-prevent" class="form-label">How this bug could have been prevented</label>
+                            <textarea id="bug-prevent" class="form-control" @bind="Model.HowToPrevent" maxlength="4000"></textarea>
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="bug-practice" class="form-label">Recommended coding practice</label>
+                            <textarea id="bug-practice" class="form-control" @bind="Model.RecommendedCodingPractice" maxlength="4000"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-testcases" class="form-label">Recommended test cases</label>
+                            <textarea id="bug-testcases" class="form-control" @bind="Model.RecommendedTestCases" maxlength="4000"></textarea>
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="bug-cr-checks" class="form-label">Recommended code review checks</label>
+                            <textarea id="bug-cr-checks" class="form-control" @bind="Model.RecommendedCodeReviewChecks" maxlength="4000"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label for="bug-ai-inst" class="form-label">Recommended AI instructions</label>
+                            <textarea id="bug-ai-inst" class="form-control" @bind="Model.RecommendedAiInstructions" maxlength="4000"></textarea>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="bug-skill-chg" class="form-label">Recommended agent or skill changes</label>
+                        <textarea id="bug-skill-chg" class="form-control" @bind="Model.RecommendedAgentOrSkillChanges" maxlength="4000"></textarea>
+                    </div>
+
+                    <label class="inline-checkbox">
+                        <input type="checkbox" @bind="Model.IsReviewed" />
+                        <span>Mark postmortem as reviewed</span>
+                    </label>
+                </div>
+            </section>
+        }
+    }
+
+    <div class="form-actions-bar">
+        <a href="@CancelUrl" class="btn btn-outline">Cancel</a>
+        <button type="submit" class="btn btn-primary" disabled="@IsSaving">
+            @(IsSaving ? "Saving..." : SubmitLabel)
+        </button>
+    </div>
+</form>
+
+@code {
+    [Parameter, EditorRequired] public BugUpsertRequest Model { get; set; } = new();
+    [Parameter] public string SubmitLabel { get; set; } = "Save bug entry";
+    [Parameter] public string CancelUrl { get; set; } = "/bugs";
+    [Parameter] public bool StartExpanded { get; set; }
+    [Parameter] public bool IsSaving { get; set; }
+    [Parameter] public EventCallback<BugUpsertRequest> OnValidSubmit { get; set; }
+
+    private bool _expandedMode;
+    private string _activeSection = "General & Links";
+    private string _tagsInput = string.Empty;
+    private IReadOnlyList<CategoryDto> _categories = Array.Empty<CategoryDto>();
+    private IReadOnlyList<SensitiveDataFinding> _sensitiveFindings = Array.Empty<SensitiveDataFinding>();
+    private List<string> _validationErrors = new();
+
+    private static readonly string[] SectionTabs =
+    [
+        "General & Links",
+        "Technical Details",
+        "Root Cause Analysis",
+        "Development Context",
+        "Production Impact",
+        "Lessons Learned"
+    ];
+
+    private static readonly string[] StandardLayers =
+    [
+        "UI / Presentation",
+        "Domain / Service",
+        "Data Access",
+        "Integration / API",
+        "Authentication / Security",
+        "Infrastructure / Deployment",
+        "Background Jobs / Messaging"
+    ];
+
+    private static readonly string[] StandardPhases =
+    [
+        "Requirements",
+        "Design / Architecture",
+        "Implementation",
+        "Unit Testing",
+        "Integration Testing",
+        "Code Review",
+        "QA / Staging",
+        "Deployment / Release"
+    ];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _expandedMode = StartExpanded;
+        _tagsInput = string.Join(", ", Model.Tags);
+        _categories = await CategoryService.GetAllAsync(includeInactive: false);
+    }
+
+    private async Task HandleSubmitAsync()
+    {
+        _validationErrors.Clear();
+        SyncTagsFromInput();
+
+        if (string.IsNullOrWhiteSpace(Model.Title))
+        {
+            _validationErrors.Add("Bug title is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(Model.ApplicationName))
+        {
+            _validationErrors.Add("Application or project name is required.");
+        }
+
+        if (Model.DateResolvedUtc.HasValue && Model.DateResolvedUtc.Value.Date < Model.DateDiscoveredUtc.Date)
+        {
+            _validationErrors.Add("Date resolved cannot be earlier than date discovered.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(Model.RelatedIssueUrl) &&
+            (!Uri.TryCreate(Model.RelatedIssueUrl.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")))
+        {
+            _validationErrors.Add("Related issue URL must start with http:// or https://.");
+        }
+
+        if (_validationErrors.Count > 0)
+        {
+            return;
+        }
+
+        await OnValidSubmit.InvokeAsync(Model);
+    }
+
+    private async Task RunSensitiveScanAsync()
+    {
+        _sensitiveFindings = await BugService.ScanRequestForSensitiveDataAsync(Model);
+    }
+
+    private void ApplyLocalRedaction()
+    {
+        Model.AutoRedactSensitiveData = true;
+        _sensitiveFindings = Array.Empty<SensitiveDataFinding>();
+    }
+
+    private void SyncTagsFromInput()
+    {
+        Model.Tags = _tagsInput
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private void OnPrimaryCategoryChanged(ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString();
+        Model.PrimaryCategoryId = Guid.TryParse(raw, out var id) ? id : null;
+        if (Model.PrimaryCategoryId.HasValue)
+        {
+            Model.SecondaryCategoryIds.Remove(Model.PrimaryCategoryId.Value);
+        }
+    }
+
+    private void ToggleSecondaryCategory(Guid categoryId, bool isChecked)
+    {
+        if (isChecked)
+        {
+            if (!Model.SecondaryCategoryIds.Contains(categoryId))
+            {
+                Model.SecondaryCategoryIds.Add(categoryId);
+            }
+        }
+        else
+        {
+            Model.SecondaryCategoryIds.Remove(categoryId);
+        }
+    }
+
+    private void OnDateDiscoveredChanged(ChangeEventArgs e)
+    {
+        if (DateTime.TryParse(e.Value?.ToString(), out var parsed))
+        {
+            Model.DateDiscoveredUtc = DateTime.SpecifyKind(parsed, DateTimeKind.Utc);
+        }
+    }
+
+    private void OnDateResolvedChanged(ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString();
+        Model.DateResolvedUtc = DateTime.TryParse(raw, out var parsed)
+            ? DateTime.SpecifyKind(parsed, DateTimeKind.Utc)
+            : null;
+    }
+
+    private bool HasFieldError(string keyword) =>
+        _validationErrors.Any(e => e.Contains(keyword, StringComparison.OrdinalIgnoreCase));
+
+    private static string BoolToTriState(bool? value) =>
+        value.HasValue ? (value.Value ? "true" : "false") : string.Empty;
+
+    private static bool? ParseTriState(string? raw) => raw switch
+    {
+        "true" => true,
+        "false" => false,
+        _ => null
+    };
+}

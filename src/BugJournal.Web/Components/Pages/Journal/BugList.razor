@@ -1,0 +1,435 @@
+@page "/bugs"
+@attribute [Authorize]
+@inject IBugService BugService
+@inject ICategoryService CategoryService
+@inject IJSRuntime JsRuntime
+@inject Microsoft.Extensions.Options.IOptions<BugJournal.Core.Common.Options.BugJournalOptions> BugOptions
+
+<PageTitle>Bug Journal List — Bug Journal</PageTitle>
+
+<PageHeader Title="Bug Journal List"
+            Subtitle="Search across titles, root causes, error traces, code snippets, lessons learned, and tags.">
+    <Actions>
+        <button type="button" class="btn btn-outline" @onclick="ExportCsvAsync">Export CSV</button>
+        <button type="button" class="btn btn-outline" @onclick="ExportMarkdownAsync">Export Markdown</button>
+        <a href="/bugs/new" class="btn btn-primary">+ Log Production Bug</a>
+    </Actions>
+</PageHeader>
+
+<section class="panel">
+    <div class="panel-body filter-stack">
+        <form @onsubmit="ApplyFiltersAsync" @onsubmit:preventDefault class="search-bar-form">
+            <AntiforgeryToken />
+            <input type="search"
+                   class="form-control search-input"
+                   @bind="_filter.SearchText"
+                   maxlength="300"
+                   placeholder="Search titles, descriptions, root causes, error messages, stack traces, lessons, tags, snippets..." />
+            <button type="submit" class="btn btn-primary">Search</button>
+            <button type="button" class="btn btn-outline" @onclick="ToggleAdvancedFilters">
+                @(_showAdvanced ? "Hide filters" : "More filters")
+            </button>
+            <button type="button" class="btn btn-outline" @onclick="ResetFiltersAsync">Reset</button>
+        </form>
+
+        <div class="form-row">
+            <div class="form-group">
+                <label for="flt-app" class="form-label">Application</label>
+                <select id="flt-app" class="form-control" @bind="_filter.ApplicationName" @bind:after="ApplyFiltersAsync">
+                    <option value="">All applications</option>
+                    @foreach (var app in _facets.Applications)
+                    {
+                        <option value="@app">@app</option>
+                    }
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="flt-cat" class="form-label">Category</label>
+                <select id="flt-cat" class="form-control" value="@(_filter.CategoryId?.ToString() ?? string.Empty)" @onchange="OnCategoryFilterChanged">
+                    <option value="">All categories</option>
+                    @foreach (var grp in _categories.GroupBy(c => c.GroupName))
+                    {
+                        <optgroup label="@grp.Key">
+                            @foreach (var cat in grp)
+                            {
+                                <option value="@cat.Id">@cat.Name</option>
+                            }
+                        </optgroup>
+                    }
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="flt-sev" class="form-label">Severity</label>
+                <select id="flt-sev" class="form-control" value="@(_filter.Severity?.ToString() ?? string.Empty)" @onchange="OnSeverityChanged">
+                    <option value="">All severities</option>
+                    @foreach (var sev in Enum.GetValues<BugSeverity>())
+                    {
+                        <option value="@sev">@sev</option>
+                    }
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="flt-status" class="form-label">Status</label>
+                <select id="flt-status" class="form-control" value="@(_filter.Status?.ToString() ?? string.Empty)" @onchange="OnStatusChanged">
+                    <option value="">All statuses</option>
+                    @foreach (var status in Enum.GetValues<BugStatus>())
+                    {
+                        <option value="@status">@status</option>
+                    }
+                </select>
+            </div>
+        </div>
+
+        @if (_showAdvanced)
+        {
+            <div class="advanced-filters">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="flt-tech" class="form-label">Technology</label>
+                        <select id="flt-tech" class="form-control" @bind="_filter.TechnologyFramework" @bind:after="ApplyFiltersAsync">
+                            <option value="">All technologies</option>
+                            @foreach (var tech in _facets.Technologies)
+                            {
+                                <option value="@tech">@tech</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="flt-layer" class="form-label">Architectural layer</label>
+                        <select id="flt-layer" class="form-control" @bind="_filter.ArchitecturalLayer" @bind:after="ApplyFiltersAsync">
+                            <option value="">All layers</option>
+                            @foreach (var layer in _facets.ArchitecturalLayers)
+                            {
+                                <option value="@layer">@layer</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="flt-source" class="form-label">Development source</label>
+                        <select id="flt-source" class="form-control" value="@(_filter.DevelopmentSource?.ToString() ?? string.Empty)" @onchange="OnSourceChanged">
+                            <option value="">All sources</option>
+                            @foreach (var src in Enum.GetValues<DevelopmentSource>())
+                            {
+                                <option value="@src">@src</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="flt-conf" class="form-label">Root cause confidence</label>
+                        <select id="flt-conf" class="form-control" value="@(_filter.RootCauseConfidence?.ToString() ?? string.Empty)" @onchange="OnConfidenceChanged">
+                            <option value="">Any confidence</option>
+                            @foreach (var conf in Enum.GetValues<RootCauseConfidence>())
+                            {
+                                <option value="@conf">@conf</option>
+                            }
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="flt-agent" class="form-label">AI agent</label>
+                        <select id="flt-agent" class="form-control" @bind="_filter.AiAgent" @bind:after="ApplyFiltersAsync">
+                            <option value="">All agents</option>
+                            @foreach (var agent in _facets.AiAgents)
+                            {
+                                <option value="@agent">@agent</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="flt-model" class="form-label">AI model</label>
+                        <select id="flt-model" class="form-control" @bind="_filter.AiModel" @bind:after="ApplyFiltersAsync">
+                            <option value="">All models</option>
+                            @foreach (var model in _facets.AiModels)
+                            {
+                                <option value="@model">@model</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="flt-phase" class="form-label">Development phase</label>
+                        <select id="flt-phase" class="form-control" @bind="_filter.DevelopmentPhase" @bind:after="ApplyFiltersAsync">
+                            <option value="">All phases</option>
+                            @foreach (var phase in _facets.DevelopmentPhases)
+                            {
+                                <option value="@phase">@phase</option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="flt-from" class="form-label">Discovered from</label>
+                        <input id="flt-from" type="date" class="form-control"
+                               value="@(_filter.DateFromUtc?.ToString("yyyy-MM-dd") ?? string.Empty)"
+                               @onchange="OnDateFromChanged" />
+                    </div>
+
+                    <div class="form-group">
+                        <label for="flt-to" class="form-label">Discovered to</label>
+                        <input id="flt-to" type="date" class="form-control"
+                               value="@(_filter.DateToUtc?.ToString("yyyy-MM-dd") ?? string.Empty)"
+                               @onchange="OnDateToChanged" />
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+</section>
+
+<div class="results-meta">
+    <span class="tabular">Showing @_result.Items.Count of @_result.TotalCount recorded bug(s)</span>
+    <div class="sort-controls">
+        <label for="sort-field" class="form-label">Sort:</label>
+        <select id="sort-field" class="form-control sort-select" @bind="_filter.SortBy" @bind:after="ApplyFiltersAsync">
+            <option value="DateDiscovered">Date discovered</option>
+            <option value="DateRecorded">Date recorded</option>
+            <option value="Severity">Severity</option>
+            <option value="Application">Application</option>
+            <option value="Status">Status</option>
+            <option value="Title">Title</option>
+        </select>
+        <button type="button" class="btn btn-outline btn-sm" @onclick="ToggleSortDirectionAsync">
+            @(_filter.SortDescending ? "Desc" : "Asc")
+        </button>
+    </div>
+</div>
+
+@if (_loading)
+{
+    <div class="panel"><div class="panel-body">Searching bug journal...</div></div>
+}
+else if (_result.Items.Count == 0)
+{
+    <div class="panel">
+        <div class="panel-body empty-state">
+            <h3>No matching production bugs</h3>
+            <p>Adjust your filters or record a new production defect to begin building your continuous improvement ledger.</p>
+            <a href="/bugs/new" class="btn btn-primary">Record first bug</a>
+        </div>
+    </div>
+}
+else
+{
+    <div class="grid-container">
+        <QuickGrid Items="_result.Items.AsQueryable()" Class="table-striped">
+            <TemplateColumn Title="ID" SortBy="@(GridSort<BugSummaryDto>.ByAscending(b => b.BugCode))">
+                <a href="@($"/bugs/{context.Id}")" class="mono code-link">@context.BugCode</a>
+            </TemplateColumn>
+            <TemplateColumn Title="Defect" SortBy="@(GridSort<BugSummaryDto>.ByAscending(b => b.Title))">
+                <div class="title-cell">
+                    <a href="@($"/bugs/{context.Id}")" class="bug-title-link">@context.Title</a>
+                    @if (context.Tags.Count > 0)
+                    {
+                        <div class="row-tags">
+                            @foreach (var tag in context.Tags.Take(3))
+                            {
+                                <span class="badge badge-neutral">@tag</span>
+                            }
+                        </div>
+                    }
+                </div>
+            </TemplateColumn>
+            <PropertyColumn Property="@(b => b.ApplicationName)" Title="Application" Sortable="true" />
+            <TemplateColumn Title="Severity" SortBy="@(GridSort<BugSummaryDto>.ByDescending(b => b.Severity))">
+                <SeverityBadge Severity="context.Severity" />
+            </TemplateColumn>
+            <TemplateColumn Title="Primary Category" SortBy="@(GridSort<BugSummaryDto>.ByAscending(b => b.PrimaryCategoryName))">
+                <span>@(context.PrimaryCategoryName ?? "Uncategorized")</span>
+            </TemplateColumn>
+            <PropertyColumn Property="@(b => b.Status)" Title="Status" Sortable="true" />
+            <PropertyColumn Property="@(b => b.DevelopmentSource)" Title="Source" Sortable="true" />
+            <TemplateColumn Title="Discovered" SortBy="@(GridSort<BugSummaryDto>.ByDescending(b => b.DateDiscoveredUtc))">
+                <span class="tabular">@context.DateDiscoveredUtc.ToString("yyyy-MM-dd")</span>
+            </TemplateColumn>
+            <TemplateColumn Title="Actions">
+                <div class="row-actions">
+                    <a href="@($"/bugs/{context.Id}")" class="btn btn-outline btn-sm">View</a>
+                    <a href="@($"/bugs/{context.Id}/edit")" class="btn btn-outline btn-sm">Edit</a>
+                </div>
+            </TemplateColumn>
+        </QuickGrid>
+    </div>
+
+    <div class="pager-bar">
+        <span class="tabular">Page @_result.Page of @_result.TotalPages</span>
+        <div class="pager-buttons">
+            <button type="button" class="btn btn-outline btn-sm" disabled="@(!_result.HasPreviousPage)" @onclick="PreviousPageAsync">
+                Previous
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" disabled="@(!_result.HasNextPage)" @onclick="NextPageAsync">
+                Next
+            </button>
+        </div>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery] public string? Tag { get; set; }
+    [SupplyParameterFromQuery] public string? App { get; set; }
+    [SupplyParameterFromQuery] public Guid? Category { get; set; }
+
+    private readonly BugSearchFilter _filter = new();
+    private PagedResult<BugSummaryDto> _result = new(Array.Empty<BugSummaryDto>(), 0, 1, 20);
+    private BugFilterFacetsDto _facets = new(Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>());
+    private IReadOnlyList<CategoryDto> _categories = Array.Empty<CategoryDto>();
+    private bool _loading = true;
+    private bool _showAdvanced;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _filter.PageSize = BugOptions.Value.DefaultPageSize;
+        if (!string.IsNullOrWhiteSpace(Tag))
+        {
+            _filter.Tag = Tag;
+        }
+        if (!string.IsNullOrWhiteSpace(App))
+        {
+            _filter.ApplicationName = App;
+        }
+        if (Category.HasValue)
+        {
+            _filter.CategoryId = Category;
+        }
+
+        _categories = await CategoryService.GetAllAsync(includeInactive: true);
+        _facets = await BugService.GetFilterFacetsAsync();
+        await LoadPageAsync();
+    }
+
+    private async Task LoadPageAsync()
+    {
+        _loading = true;
+        _result = await BugService.SearchAsync(_filter);
+        _loading = false;
+    }
+
+    private async Task ApplyFiltersAsync()
+    {
+        _filter.Page = 1;
+        await LoadPageAsync();
+    }
+
+    private async Task ResetFiltersAsync()
+    {
+        _filter.SearchText = null;
+        _filter.ApplicationName = null;
+        _filter.TechnologyFramework = null;
+        _filter.CategoryId = null;
+        _filter.Severity = null;
+        _filter.Status = null;
+        _filter.DateFromUtc = null;
+        _filter.DateToUtc = null;
+        _filter.ArchitecturalLayer = null;
+        _filter.DevelopmentSource = null;
+        _filter.AiAgent = null;
+        _filter.AiModel = null;
+        _filter.DevelopmentPhase = null;
+        _filter.RootCauseConfidence = null;
+        _filter.Tag = null;
+        _filter.Page = 1;
+        await LoadPageAsync();
+    }
+
+    private void ToggleAdvancedFilters() => _showAdvanced = !_showAdvanced;
+
+    private async Task ToggleSortDirectionAsync()
+    {
+        _filter.SortDescending = !_filter.SortDescending;
+        await LoadPageAsync();
+    }
+
+    private async Task PreviousPageAsync()
+    {
+        if (_result.HasPreviousPage)
+        {
+            _filter.Page--;
+            await LoadPageAsync();
+        }
+    }
+
+    private async Task NextPageAsync()
+    {
+        if (_result.HasNextPage)
+        {
+            _filter.Page++;
+            await LoadPageAsync();
+        }
+    }
+
+    private async Task ExportCsvAsync()
+    {
+        var csv = await BugService.ExportCsvAsync(_filter);
+        try
+        {
+            await JsRuntime.InvokeVoidAsync("bugJournal.downloadFile", $"bug-journal-{DateTime.UtcNow:yyyyMMdd}.csv", "text/csv;charset=utf-8", csv);
+        }
+        catch (JSException)
+        {
+            // Browser disconnected or blocked file download
+        }
+    }
+
+    private async Task ExportMarkdownAsync()
+    {
+        var md = await BugService.ExportMarkdownAsync(_filter);
+        try
+        {
+            await JsRuntime.InvokeVoidAsync("bugJournal.downloadFile", $"bug-journal-{DateTime.UtcNow:yyyyMMdd}.md", "text/markdown;charset=utf-8", md);
+        }
+        catch (JSException)
+        {
+            // Browser disconnected or blocked file download
+        }
+    }
+
+    private async Task OnCategoryFilterChanged(ChangeEventArgs e)
+    {
+        _filter.CategoryId = Guid.TryParse(e.Value?.ToString(), out var id) ? id : null;
+        await ApplyFiltersAsync();
+    }
+
+    private async Task OnSeverityChanged(ChangeEventArgs e)
+    {
+        _filter.Severity = Enum.TryParse<BugSeverity>(e.Value?.ToString(), out var val) ? val : null;
+        await ApplyFiltersAsync();
+    }
+
+    private async Task OnStatusChanged(ChangeEventArgs e)
+    {
+        _filter.Status = Enum.TryParse<BugStatus>(e.Value?.ToString(), out var val) ? val : null;
+        await ApplyFiltersAsync();
+    }
+
+    private async Task OnSourceChanged(ChangeEventArgs e)
+    {
+        _filter.DevelopmentSource = Enum.TryParse<DevelopmentSource>(e.Value?.ToString(), out var val) ? val : null;
+        await ApplyFiltersAsync();
+    }
+
+    private async Task OnConfidenceChanged(ChangeEventArgs e)
+    {
+        _filter.RootCauseConfidence = Enum.TryParse<RootCauseConfidence>(e.Value?.ToString(), out var val) ? val : null;
+        await ApplyFiltersAsync();
+    }
+
+    private async Task OnDateFromChanged(ChangeEventArgs e)
+    {
+        _filter.DateFromUtc = DateTime.TryParse(e.Value?.ToString(), out var dt) ? DateTime.SpecifyKind(dt, DateTimeKind.Utc) : null;
+        await ApplyFiltersAsync();
+    }
+
+    private async Task OnDateToChanged(ChangeEventArgs e)
+    {
+        _filter.DateToUtc = DateTime.TryParse(e.Value?.ToString(), out var dt) ? DateTime.SpecifyKind(dt.AddDays(1).AddSeconds(-1), DateTimeKind.Utc) : null;
+        await ApplyFiltersAsync();
+    }
+}

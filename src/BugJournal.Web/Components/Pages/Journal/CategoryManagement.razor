@@ -1,0 +1,216 @@
+@page "/categories"
+@attribute [Authorize]
+@inject ICategoryService CategoryService
+
+<PageTitle>Category Management — Bug Journal</PageTitle>
+
+<PageHeader Title="Category Management"
+            Subtitle="Configure primary and secondary bug classification taxonomy used across dashboards and statistical pattern analysis.">
+    <Actions>
+        <button type="button" class="btn btn-primary" @onclick="StartCreate">
+            + Add category
+        </button>
+    </Actions>
+</PageHeader>
+
+@if (!string.IsNullOrWhiteSpace(_feedback))
+{
+    <div class="alert alert-success">@_feedback</div>
+}
+
+@if (_errors.Count > 0)
+{
+    <div class="alert alert-error" role="alert">
+        @foreach (var err in _errors)
+        {
+            <div>@err</div>
+        }
+    </div>
+}
+
+@if (_showForm)
+{
+    <section class="panel">
+        <div class="panel-header">
+            <h2>@(_editingId.HasValue ? "Edit category" : "Add custom category")</h2>
+        </div>
+        <div class="panel-body">
+            <form @onsubmit="SaveCategoryAsync" @onsubmit:preventDefault class="cat-form">
+                <AntiforgeryToken />
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="cat-group" class="form-label form-label-required">Category group</label>
+                        <input id="cat-group" type="text" class="form-control" @bind="_formModel.GroupName" required maxlength="120"
+                               list="category-group-suggestions" placeholder="e.g., Coding Errors" />
+                        <datalist id="category-group-suggestions">
+                            @foreach (var grp in _groups)
+                            {
+                                <option value="@grp"></option>
+                            }
+                        </datalist>
+                    </div>
+                    <div class="form-group">
+                        <label for="cat-name" class="form-label form-label-required">Category name</label>
+                        <input id="cat-name" type="text" class="form-control" @bind="_formModel.Name" required maxlength="160" />
+                    </div>
+                    <div class="form-group">
+                        <label for="cat-order" class="form-label">Display order</label>
+                        <input id="cat-order" type="number" class="form-control tabular" @bind="_formModel.DisplayOrder" />
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label for="cat-desc" class="form-label">Description</label>
+                    <textarea id="cat-desc" class="form-control" @bind="_formModel.Description" maxlength="1000"></textarea>
+                </div>
+                <div class="cat-form-actions">
+                    <button type="button" class="btn btn-outline" @onclick="CancelForm">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save category</button>
+                </div>
+            </form>
+        </div>
+    </section>
+}
+
+<section class="panel">
+    <div class="panel-body filter-row">
+        <div class="form-group">
+            <label for="cat-filter-group" class="form-label">Filter by group</label>
+            <select id="cat-filter-group" class="form-control" @bind="_selectedGroup">
+                <option value="">All groups (@_categories.Count)</option>
+                @foreach (var grp in _groups)
+                {
+                    <option value="@grp">@grp</option>
+                }
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="cat-filter-search" class="form-label">Search categories</label>
+            <input id="cat-filter-search" type="search" class="form-control" @bind="_searchText" @bind:event="oninput" placeholder="Filter by name or description..." />
+        </div>
+    </div>
+</section>
+
+<div class="grid-container">
+    <QuickGrid Items="FilteredCategories.AsQueryable()" Class="table-striped" Pagination="_pagination">
+        <PropertyColumn Property="@(c => c.GroupName)" Title="Group" Sortable="true" />
+        <PropertyColumn Property="@(c => c.Name)" Title="Category" Sortable="true" />
+        <PropertyColumn Property="@(c => c.Description)" Title="Description" />
+        <TemplateColumn Title="Usage" SortBy="@(GridSort<CategoryDto>.ByDescending(c => c.PrimaryBugCount + c.SecondaryBugCount))">
+            <span class="tabular">@context.PrimaryBugCount primary / @context.SecondaryBugCount secondary</span>
+        </TemplateColumn>
+        <TemplateColumn Title="Status" SortBy="@(GridSort<CategoryDto>.ByDescending(c => c.IsActive))">
+            <span class="badge @(context.IsActive ? "badge-primary" : "badge-neutral")">
+                @(context.IsActive ? "Active" : "Inactive")
+            </span>
+        </TemplateColumn>
+        <TemplateColumn Title="Actions">
+            <div class="action-group">
+                <button type="button" class="btn btn-outline btn-sm" @onclick="() => StartEdit(context)">Edit</button>
+                <button type="button" class="btn btn-outline btn-sm" @onclick="() => ToggleActiveAsync(context.Id)">
+                    @(context.IsActive ? "Disable" : "Enable")
+                </button>
+            </div>
+        </TemplateColumn>
+    </QuickGrid>
+</div>
+
+<div class="pager-wrap">
+    <Paginator State="_pagination" />
+</div>
+
+@code {
+    private IReadOnlyList<CategoryDto> _categories = Array.Empty<CategoryDto>();
+    private List<string> _groups = new();
+    private string _selectedGroup = string.Empty;
+    private string _searchText = string.Empty;
+    private bool _showForm;
+    private Guid? _editingId;
+    private CategoryUpsertRequest _formModel = new();
+    private string? _feedback;
+    private IReadOnlyList<string> _errors = Array.Empty<string>();
+    private readonly PaginationState _pagination = new() { ItemsPerPage = 20 };
+
+    private IEnumerable<CategoryDto> FilteredCategories =>
+        _categories.Where(c =>
+            (string.IsNullOrWhiteSpace(_selectedGroup) || c.GroupName == _selectedGroup) &&
+            (string.IsNullOrWhiteSpace(_searchText) ||
+             c.Name.Contains(_searchText, StringComparison.OrdinalIgnoreCase) ||
+             c.Description.Contains(_searchText, StringComparison.OrdinalIgnoreCase)));
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadCategoriesAsync();
+    }
+
+    private async Task LoadCategoriesAsync()
+    {
+        _categories = await CategoryService.GetAllAsync(includeInactive: true);
+        _groups = _categories.Select(c => c.GroupName).Distinct().OrderBy(g => g).ToList();
+    }
+
+    private void StartCreate()
+    {
+        _editingId = null;
+        _formModel = new CategoryUpsertRequest { DisplayOrder = _categories.Count + 1, IsActive = true };
+        _errors = Array.Empty<string>();
+        _feedback = null;
+        _showForm = true;
+    }
+
+    private void StartEdit(CategoryDto item)
+    {
+        _editingId = item.Id;
+        _formModel = new CategoryUpsertRequest
+        {
+            GroupName = item.GroupName,
+            Name = item.Name,
+            Description = item.Description,
+            IsActive = item.IsActive,
+            DisplayOrder = item.DisplayOrder
+        };
+        _errors = Array.Empty<string>();
+        _feedback = null;
+        _showForm = true;
+    }
+
+    private void CancelForm()
+    {
+        _showForm = false;
+        _editingId = null;
+        _errors = Array.Empty<string>();
+    }
+
+    private async Task SaveCategoryAsync()
+    {
+        _errors = Array.Empty<string>();
+        _feedback = null;
+
+        var result = _editingId.HasValue
+            ? await CategoryService.UpdateAsync(_editingId.Value, _formModel)
+            : await CategoryService.CreateAsync(_formModel);
+
+        if (!result.Succeeded)
+        {
+            _errors = result.Errors;
+            return;
+        }
+
+        _feedback = _editingId.HasValue ? "Category updated." : "Category created.";
+        _showForm = false;
+        _editingId = null;
+        await LoadCategoriesAsync();
+    }
+
+    private async Task ToggleActiveAsync(Guid id)
+    {
+        var result = await CategoryService.ToggleActiveAsync(id);
+        if (result.Succeeded)
+        {
+            await LoadCategoriesAsync();
+        }
+        else
+        {
+            _errors = result.Errors;
+        }
+    }
+}

@@ -1,0 +1,345 @@
+@page "/"
+@page "/dashboard"
+@attribute [Authorize]
+@inject IDashboardService DashboardService
+@inject IBugService BugService
+@inject ICategoryService CategoryService
+@inject IPatternAnalysisService PatternService
+@inject NavigationManager Navigation
+
+<PageTitle>Dashboard — Bug Journal</PageTitle>
+
+<PageHeader Title="Bug Journal Dashboard"
+            Subtitle="Analyze production defect distributions, escape phases, recurring patterns, and pending prevention strategies.">
+    <Actions>
+        <button type="button" class="btn btn-outline" @onclick="RefreshPatternsAndDashboardAsync" disabled="@_analyzing">
+            @(_analyzing ? "Analyzing..." : "Refresh patterns")
+        </button>
+        <a href="/bugs/new" class="btn btn-primary">+ Log Production Bug</a>
+    </Actions>
+</PageHeader>
+
+<section class="panel">
+    <div class="panel-body">
+        <div class="form-row">
+            <div class="form-group">
+                <label for="dash-app" class="form-label">Application</label>
+                <select id="dash-app" class="form-control" @bind="_filter.ApplicationName" @bind:after="LoadAsync">
+                    <option value="">All applications</option>
+                    @foreach (var app in _facets.Applications)
+                    {
+                        <option value="@app">@app</option>
+                    }
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="dash-cat" class="form-label">Category</label>
+                <select id="dash-cat" class="form-control" value="@(_filter.CategoryId?.ToString() ?? string.Empty)" @onchange="OnCategoryChanged">
+                    <option value="">All categories</option>
+                    @foreach (var grp in _categories.GroupBy(c => c.GroupName))
+                    {
+                        <optgroup label="@grp.Key">
+                            @foreach (var cat in grp)
+                            {
+                                <option value="@cat.Id">@cat.Name</option>
+                            }
+                        </optgroup>
+                    }
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="dash-tech" class="form-label">Technology</label>
+                <select id="dash-tech" class="form-control" @bind="_filter.TechnologyFramework" @bind:after="LoadAsync">
+                    <option value="">All technologies</option>
+                    @foreach (var tech in _facets.Technologies)
+                    {
+                        <option value="@tech">@tech</option>
+                    }
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="dash-sev" class="form-label">Severity</label>
+                <select id="dash-sev" class="form-control" value="@(_filter.Severity?.ToString() ?? string.Empty)" @onchange="OnSeverityChanged">
+                    <option value="">All severities</option>
+                    @foreach (var sev in Enum.GetValues<BugSeverity>())
+                    {
+                        <option value="@sev">@sev</option>
+                    }
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="dash-from" class="form-label">From</label>
+                <input id="dash-from" type="date" class="form-control"
+                       value="@(_filter.DateFromUtc?.ToString("yyyy-MM-dd") ?? string.Empty)"
+                       @onchange="OnDateFromChanged" />
+            </div>
+
+            <div class="form-group">
+                <label for="dash-to" class="form-label">To</label>
+                <input id="dash-to" type="date" class="form-control"
+                       value="@(_filter.DateToUtc?.ToString("yyyy-MM-dd") ?? string.Empty)"
+                       @onchange="OnDateToChanged" />
+            </div>
+
+            <div class="filter-reset-wrap">
+                <button type="button" class="btn btn-outline" @onclick="ResetFiltersAsync">Reset</button>
+            </div>
+        </div>
+    </div>
+</section>
+
+@if (_loading || _data is null)
+{
+    <div class="panel"><div class="panel-body">Loading dashboard analytics...</div></div>
+}
+else
+{
+    <div class="kpi-grid">
+        <div class="panel kpi-card">
+            <span class="kpi-label">Total production bugs</span>
+            <strong class="kpi-value tabular">@_data.TotalBugs</strong>
+        </div>
+        <div class="panel kpi-card">
+            <span class="kpi-label">Recorded this month</span>
+            <strong class="kpi-value tabular">@_data.BugsThisMonth</strong>
+        </div>
+        <div class="panel kpi-card">
+            <span class="kpi-label">Recorded this year</span>
+            <strong class="kpi-value tabular">@_data.BugsThisYear</strong>
+        </div>
+        <div class="panel kpi-card">
+            <span class="kpi-label">Most frequent category</span>
+            <strong class="kpi-value-sm">@_data.MostFrequentCategory</strong>
+        </div>
+        <div class="panel kpi-card">
+            <span class="kpi-label">Recurring patterns</span>
+            <strong class="kpi-value tabular">@_data.RecurringPatternsCount</strong>
+        </div>
+        <div class="panel kpi-card">
+            <span class="kpi-label">Unreviewed / Awaiting prevention</span>
+            <strong class="kpi-value tabular">@_data.UnreviewedBugsCount / @_data.AwaitingPreventionCount</strong>
+        </div>
+    </div>
+
+    <div class="alert alert-info">
+        <strong>Statistical interpretation note</strong>
+        <span>@_data.StatisticalCaveat</span>
+    </div>
+
+    <div class="charts-grid-2">
+        <TrendLineChart Title="Bugs discovered by month" Data="_data.BugsByMonth" Tone="primary" />
+        <TrendLineChart Title="Recurrence of known bug patterns over time" Data="_data.PatternRecurrenceOverTime" Tone="warning" />
+    </div>
+
+    <div class="charts-grid-3">
+        <HorizontalBarChart Title="Bugs by category" Data="_data.BugsByCategory" Tone="primary" />
+        <HorizontalBarChart Title="Bugs by application" Data="_data.BugsByApplication" Tone="info" OnItemSelected="FilterByApplicationAsync" />
+        <HorizontalBarChart Title="Bugs by severity" Data="_data.BugsBySeverity" Tone="danger" />
+        <HorizontalBarChart Title="Bugs by architectural layer" Data="_data.BugsByLayer" Tone="accent" />
+        <HorizontalBarChart Title="Bugs by development phase (originated)" Data="_data.BugsByOriginPhase" Tone="info" />
+        <HorizontalBarChart Title="Bugs by detection failure" Data="_data.BugsByDetectionFailure" Tone="warning" />
+        <HorizontalBarChart Title="Bugs by development source" Data="_data.BugsByDevelopmentSource" Tone="primary" />
+    </div>
+
+    <div class="ops-grid">
+        <section class="panel">
+            <div class="panel-header">
+                <h2>Highest priority prevention opportunities</h2>
+                <a href="/patterns" class="btn btn-outline btn-sm">Pattern analysis</a>
+            </div>
+            <div class="panel-body stack-sm">
+                @if (_data.HighestPriorityOpportunities.Count == 0)
+                {
+                    <p class="muted-copy">No recurring patterns detected yet. Click "Refresh patterns" once at least two similar bugs are logged.</p>
+                }
+                else
+                {
+                    @foreach (var pat in _data.HighestPriorityOpportunities)
+                    {
+                        <div class="opp-row">
+                            <div class="opp-top">
+                                <strong>@pat.Name</strong>
+                                <span class="badge @(pat.PatternType == PatternType.PostPreventionRecurrence ? "badge-critical" : "badge-high") tabular">
+                                    @pat.OccurrenceCount occurrences
+                                </span>
+                            </div>
+                            <p class="opp-desc">@pat.RecommendedPreventionSummary</p>
+                        </div>
+                    }
+                }
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="panel-header">
+                <h2>Prevention strategies awaiting implementation</h2>
+                <a href="/preventions" class="btn btn-outline btn-sm">Manage strategies</a>
+            </div>
+            <div class="panel-body stack-sm">
+                @if (_data.AwaitingStrategies.Count == 0)
+                {
+                    <p class="muted-copy">No pending prevention strategies.</p>
+                }
+                else
+                {
+                    @foreach (var strat in _data.AwaitingStrategies)
+                    {
+                        <div class="opp-row">
+                            <div class="opp-top">
+                                <strong>@strat.Title</strong>
+                                <span class="badge badge-neutral">@strat.Status · @strat.Priority</span>
+                            </div>
+                            <p class="opp-desc">@strat.RecommendedAction</p>
+                        </div>
+                    }
+                }
+            </div>
+        </section>
+    </div>
+
+    <div class="ops-grid">
+        <section class="panel">
+            <div class="panel-header">
+                <h2>Recently recorded bugs</h2>
+                <a href="/bugs" class="btn btn-outline btn-sm">View all</a>
+            </div>
+            <div class="panel-body">
+                @if (_data.RecentlyRecordedBugs.Count == 0)
+                {
+                    <p class="muted-copy">No recorded bugs yet.</p>
+                }
+                else
+                {
+                    <div class="grid-container">
+                        <QuickGrid Items="_data.RecentlyRecordedBugs.AsQueryable()" Class="table-striped">
+                            <TemplateColumn Title="ID">
+                                <a href="@($"/bugs/{context.Id}")" class="mono">@context.BugCode</a>
+                            </TemplateColumn>
+                            <TemplateColumn Title="Title">
+                                <a href="@($"/bugs/{context.Id}")">@context.Title</a>
+                            </TemplateColumn>
+                            <TemplateColumn Title="Severity">
+                                <SeverityBadge Severity="context.Severity" />
+                            </TemplateColumn>
+                            <TemplateColumn Title="Recorded">
+                                <span class="tabular">@context.DateRecordedUtc.ToString("yyyy-MM-dd")</span>
+                            </TemplateColumn>
+                        </QuickGrid>
+                    </div>
+                }
+            </div>
+        </section>
+
+        <section class="panel">
+            <div class="panel-header">
+                <h2>Unreviewed bugs</h2>
+                <span class="badge badge-high tabular">@_data.UnreviewedBugsCount pending</span>
+            </div>
+            <div class="panel-body">
+                @if (_data.UnreviewedBugs.Count == 0)
+                {
+                    <p class="muted-copy">All recorded bugs have been reviewed.</p>
+                }
+                else
+                {
+                    <div class="grid-container">
+                        <QuickGrid Items="_data.UnreviewedBugs.AsQueryable()" Class="table-striped">
+                            <TemplateColumn Title="ID">
+                                <a href="@($"/bugs/{context.Id}")" class="mono">@context.BugCode</a>
+                            </TemplateColumn>
+                            <TemplateColumn Title="Title">
+                                <a href="@($"/bugs/{context.Id}/edit")">@context.Title</a>
+                            </TemplateColumn>
+                            <PropertyColumn Property="@(b => b.ApplicationName)" Title="App" />
+                            <TemplateColumn Title="Severity">
+                                <SeverityBadge Severity="context.Severity" />
+                            </TemplateColumn>
+                        </QuickGrid>
+                    </div>
+                }
+            </div>
+        </section>
+    </div>
+}
+
+@code {
+    private readonly DashboardFilter _filter = new();
+    private DashboardDataDto? _data;
+    private BugFilterFacetsDto _facets = new(Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>());
+    private IReadOnlyList<CategoryDto> _categories = Array.Empty<CategoryDto>();
+    private bool _loading = true;
+    private bool _analyzing;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _categories = await CategoryService.GetAllAsync(includeInactive: true);
+        _facets = await BugService.GetFilterFacetsAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _data = await DashboardService.GetDashboardAsync(_filter);
+        _loading = false;
+    }
+
+    private async Task RefreshPatternsAndDashboardAsync()
+    {
+        _analyzing = true;
+        try
+        {
+            await PatternService.RunDeterministicAnalysisAsync();
+            await LoadAsync();
+        }
+        finally
+        {
+            _analyzing = false;
+        }
+    }
+
+    private async Task ResetFiltersAsync()
+    {
+        _filter.ApplicationName = null;
+        _filter.CategoryId = null;
+        _filter.TechnologyFramework = null;
+        _filter.Severity = null;
+        _filter.DateFromUtc = null;
+        _filter.DateToUtc = null;
+        await LoadAsync();
+    }
+
+    private async Task FilterByApplicationAsync(string appName)
+    {
+        _filter.ApplicationName = _filter.ApplicationName == appName ? null : appName;
+        await LoadAsync();
+    }
+
+    private async Task OnCategoryChanged(ChangeEventArgs e)
+    {
+        _filter.CategoryId = Guid.TryParse(e.Value?.ToString(), out var id) ? id : null;
+        await LoadAsync();
+    }
+
+    private async Task OnSeverityChanged(ChangeEventArgs e)
+    {
+        _filter.Severity = Enum.TryParse<BugSeverity>(e.Value?.ToString(), out var sev) ? sev : null;
+        await LoadAsync();
+    }
+
+    private async Task OnDateFromChanged(ChangeEventArgs e)
+    {
+        _filter.DateFromUtc = DateTime.TryParse(e.Value?.ToString(), out var dt) ? DateTime.SpecifyKind(dt, DateTimeKind.Utc) : null;
+        await LoadAsync();
+    }
+
+    private async Task OnDateToChanged(ChangeEventArgs e)
+    {
+        _filter.DateToUtc = DateTime.TryParse(e.Value?.ToString(), out var dt) ? DateTime.SpecifyKind(dt.AddDays(1).AddSeconds(-1), DateTimeKind.Utc) : null;
+        await LoadAsync();
+    }
+}

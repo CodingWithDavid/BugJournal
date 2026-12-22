@@ -1,0 +1,77 @@
+.chart-panel {
+    display: flex;
+    flex-direction: column;
+}
+
+.chart-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-md);
+    border-bottom: 1px solid var(--color-border);
+}
+
+.chart-header h3 {
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+}
+
+.chart-body {
+    padding: var(--spacing-md);
+}
+
+.chart-empty {
+    margin: 0;
+    font-size: var(--font-size-xs);
+    color: var(--color-text-muted);
+}
+
+.trend-svg {
+    width: 100%;
+    height: auto;
+    display: block;
+}
+
+.trend-grid-line {
+    stroke: var(--chart-grid);
+    stroke-width: 1;
+}
+
+.trend-line {
+    fill: none;
+    stroke-width: 2.5;
+}
+
+.trend-line-primary {
+    stroke: var(--chart-1);
+}
+
+.trend-line-warning {
+    stroke: var(--chart-3);
+}
+
+.trend-point-group {
+    cursor: pointer;
+}
+
+.trend-dot-primary {
+    fill: var(--chart-1);
+}
+
+.trend-dot-warning {
+    fill: var(--chart-3);
+}
+
+.trend-axis-label {
+    fill: var(--color-text-muted);
+    font-size: var(--font-size-xs);
+    font-family: var(--font-mono);
+}
+
+.trend-value-label {
+    fill: var(--color-text);
+    font-size: var(--font-size-xs);
+    font-weight: 600;
+    font-family: var(--font-mono);
+}

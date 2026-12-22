@@ -1,0 +1,13 @@
+<span class="badge @GetCssClass()">@Severity.ToString()</span>
+
+@code {
+    [Parameter, EditorRequired] public BugSeverity Severity { get; set; }
+
+    private string GetCssClass() => Severity switch
+    {
+        BugSeverity.Critical => "badge-critical",
+        BugSeverity.High => "badge-high",
+        BugSeverity.Medium => "badge-medium",
+        _ => "badge-low"
+    };
+}

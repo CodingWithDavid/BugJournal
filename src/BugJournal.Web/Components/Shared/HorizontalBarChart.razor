@@ -1,0 +1,65 @@
+<div class="chart-panel panel">
+    <div class="chart-header">
+        <h3>@Title</h3>
+        @if (!string.IsNullOrWhiteSpace(_selectedLabel))
+        {
+            <span class="badge badge-primary tabular">@_selectedLabel: @_selectedValue</span>
+        }
+    </div>
+    <div class="chart-body">
+        @if (Data.Count == 0 || MaxValue == 0)
+        {
+            <p class="chart-empty">No data for current filters.</p>
+        }
+        else
+        {
+            <div class="bar-list" role="list" aria-label="@Title">
+                @foreach (var item in Data)
+                {
+                    var pct = Math.Round((double)item.Value / MaxValue * 100.0, 1);
+                    <button type="button"
+                            class="bar-row @(_selectedLabel == item.Label ? "bar-row-active" : "")"
+                            @onclick="() => SelectAsync(item)"
+                            title="@($"{item.Label}: {item.Value}")">
+                        <span class="bar-label">@item.Label</span>
+                        <span class="bar-track">
+                            <span class="bar-fill @BarToneClass" style="width: @(pct.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))%"></span>
+                        </span>
+                        <span class="bar-value tabular">@item.Value</span>
+                    </button>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter] public IReadOnlyList<ChartPointDto> Data { get; set; } = Array.Empty<ChartPointDto>();
+    [Parameter] public string Tone { get; set; } = "primary";
+    [Parameter] public EventCallback<string> OnItemSelected { get; set; }
+
+    private string? _selectedLabel;
+    private int _selectedValue;
+
+    private int MaxValue => Data.Count == 0 ? 0 : Data.Max(d => d.Value);
+
+    private string BarToneClass => Tone switch
+    {
+        "info" => "bar-fill-info",
+        "warning" => "bar-fill-warning",
+        "danger" => "bar-fill-danger",
+        "accent" => "bar-fill-accent",
+        _ => "bar-fill-primary"
+    };
+
+    private async Task SelectAsync(ChartPointDto item)
+    {
+        _selectedLabel = item.Label;
+        _selectedValue = item.Value;
+        if (OnItemSelected.HasDelegate)
+        {
+            await OnItemSelected.InvokeAsync(item.Label);
+        }
+    }
+}

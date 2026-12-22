@@ -1,0 +1,356 @@
+@page "/bugs/{Id:guid}"
+@attribute [Authorize]
+@inject IBugService BugService
+@inject IJSRuntime JsRuntime
+
+<PageTitle>@(_bug?.BugCode ?? "Bug Details") — Bug Journal</PageTitle>
+
+@if (_loading)
+{
+    <div class="panel"><div class="panel-body">Loading bug dossier...</div></div>
+}
+else if (_bug is null)
+{
+    <div class="alert alert-error">Bug entry not found. <a href="/bugs">Back to Bug Journal List</a>.</div>
+}
+else
+{
+    <PageHeader Title="@($"{_bug.BugCode} — {_bug.Title}")"
+                Subtitle="@($"{_bug.ApplicationName} · Discovered {_bug.DateDiscoveredUtc:yyyy-MM-dd} · Recorded {_bug.DateRecordedUtc:yyyy-MM-dd}")">
+        <Actions>
+            <a href="@($"/bugs/{_bug.Id}/edit")" class="btn btn-primary">Edit bug</a>
+            <a href="/bugs" class="btn btn-outline">Back to list</a>
+        </Actions>
+    </PageHeader>
+
+    <div class="badge-strip">
+        <SeverityBadge Severity="_bug.Severity" />
+        <span class="badge badge-neutral">@_bug.Status</span>
+        <span class="badge @(_bug.RootCauseConfidence == RootCauseConfidence.Confirmed ? "badge-primary" : "badge-neutral")">
+            Root cause: @_bug.RootCauseConfidence
+        </span>
+        @if (_bug.PrimaryCategory is not null)
+        {
+            <span class="badge badge-primary">@_bug.PrimaryCategory.GroupName / @_bug.PrimaryCategory.Name</span>
+        }
+        @foreach (var sec in _bug.SecondaryCategories)
+        {
+            <span class="badge badge-neutral">@sec.Name</span>
+        }
+        @if (_bug.IsAiClassified)
+        {
+            <span class="badge badge-ai">AI-assisted classification</span>
+        }
+        @if (_bug.IsReviewed)
+        {
+            <span class="badge badge-low">Reviewed</span>
+        }
+        else
+        {
+            <span class="badge badge-high">Unreviewed</span>
+        }
+    </div>
+
+    @if (_bug.ContainsSensitiveDataWarning)
+    {
+        <div class="alert alert-warning" role="alert">
+            <strong>Sensitive data flag</strong>
+            <span>This record matched one or more secret or PII patterns. Use <a href="@($"/bugs/{_bug.Id}/edit")">Edit</a> to redact sensitive fragments.</span>
+        </div>
+    }
+
+    <div class="detail-grid">
+        <div class="detail-main">
+            <section class="panel">
+                <div class="panel-header"><h2>Incident overview</h2></div>
+                <div class="panel-body detail-stack">
+                    @if (!string.IsNullOrWhiteSpace(_bug.Description))
+                    {
+                        <div>
+                            <h3 class="sub-label">Description</h3>
+                            <p class="prose">@_bug.Description</p>
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(_bug.ErrorMessage))
+                    {
+                        <div>
+                            <div class="copy-row">
+                                <h3 class="sub-label">Error message</h3>
+                                <button type="button" class="btn btn-outline btn-sm" @onclick="() => CopyTextAsync(_bug.ErrorMessage!)">
+                                    Copy error
+                                </button>
+                            </div>
+                            <pre class="error-box mono">@_bug.ErrorMessage</pre>
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(_bug.ExpectedBehavior) || !string.IsNullOrWhiteSpace(_bug.ActualBehavior))
+                    {
+                        <div class="two-col">
+                            <div>
+                                <h3 class="sub-label">Expected behavior</h3>
+                                <p class="prose">@(_bug.ExpectedBehavior ?? "Not documented")</p>
+                            </div>
+                            <div>
+                                <h3 class="sub-label">Actual behavior</h3>
+                                <p class="prose">@(_bug.ActualBehavior ?? "Not documented")</p>
+                            </div>
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(_bug.StepsToReproduce))
+                    {
+                        <div>
+                            <h3 class="sub-label">Steps to reproduce</h3>
+                            <pre class="text-pre">@_bug.StepsToReproduce</pre>
+                        </div>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(_bug.StackTrace))
+                    {
+                        <CodeSnippetViewer Title="Stack trace" Code="@_bug.StackTrace" Language="Trace" />
+                    }
+                </div>
+            </section>
+
+            @if (!string.IsNullOrWhiteSpace(_bug.CodeSnippetBefore) || !string.IsNullOrWhiteSpace(_bug.CodeSnippetAfter))
+            {
+                <section class="panel">
+                    <div class="panel-header"><h2>Code comparison</h2></div>
+                    <div class="panel-body detail-stack">
+                        @if (!string.IsNullOrWhiteSpace(_bug.CodeSnippetBefore))
+                        {
+                            <CodeSnippetViewer Title="Before fix" Code="@_bug.CodeSnippetBefore" Language="@_bug.ProgrammingLanguage" />
+                        }
+                        @if (!string.IsNullOrWhiteSpace(_bug.CodeSnippetAfter))
+                        {
+                            <CodeSnippetViewer Title="After fix" Code="@_bug.CodeSnippetAfter" Language="@_bug.ProgrammingLanguage" />
+                        }
+                    </div>
+                </section>
+            }
+
+            <section class="panel">
+                <div class="panel-header"><h2>Root cause and escape analysis</h2></div>
+                <div class="panel-body detail-stack">
+                    <div class="meta-kv-grid">
+                        <div><span class="kv-label">Originated phase</span><span class="kv-val">@(_bug.OriginatedPhase ?? "Unspecified")</span></div>
+                        <div><span class="kv-label">Should have been detected in</span><span class="kv-val">@(_bug.DetectionShouldHaveOccurredPhase ?? "Unspecified")</span></div>
+                        <div><span class="kv-label">Confidence</span><span class="kv-val">@_bug.RootCauseConfidence</span></div>
+                    </div>
+
+                    <div>
+                        <h3 class="sub-label">Technical root cause</h3>
+                        <p class="prose">@(_bug.TechnicalRootCause ?? "Not yet documented.")</p>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(_bug.ContributingFactors))
+                    {
+                        <div>
+                            <h3 class="sub-label">Contributing factors</h3>
+                            <p class="prose">@_bug.ContributingFactors</p>
+                        </div>
+                    }
+                    <div class="two-col">
+                        <div>
+                            <h3 class="sub-label">Why introduced</h3>
+                            <p class="prose">@(_bug.WhyIntroduced ?? "Not documented.")</p>
+                        </div>
+                        <div>
+                            <h3 class="sub-label">Why missed before production</h3>
+                            <p class="prose">@(_bug.WhyNotDetected ?? "Not documented.")</p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section class="panel">
+                <div class="panel-header">
+                    <h2>Lessons learned and recommendations</h2>
+                    @if (!string.IsNullOrWhiteSpace(_bug.RecommendedAiInstructions))
+                    {
+                        <button type="button" class="btn btn-outline btn-sm" @onclick="() => CopyTextAsync(_bug.RecommendedAiInstructions!)">
+                            Copy AI instruction
+                        </button>
+                    }
+                </div>
+                <div class="panel-body detail-stack">
+                    <div>
+                        <h3 class="sub-label">What I learned</h3>
+                        <p class="prose">@(_bug.WhatILearned ?? "Not yet captured.")</p>
+                    </div>
+                    <div>
+                        <h3 class="sub-label">How it could have been prevented</h3>
+                        <p class="prose">@(_bug.HowToPrevent ?? "Not yet captured.")</p>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(_bug.RecommendedCodingPractice))
+                    {
+                        <div><h3 class="sub-label">Recommended coding practice</h3><p class="prose">@_bug.RecommendedCodingPractice</p></div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_bug.RecommendedTestCases))
+                    {
+                        <div><h3 class="sub-label">Recommended test cases</h3><p class="prose">@_bug.RecommendedTestCases</p></div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_bug.RecommendedCodeReviewChecks))
+                    {
+                        <div><h3 class="sub-label">Recommended code review checks</h3><p class="prose">@_bug.RecommendedCodeReviewChecks</p></div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_bug.RecommendedAiInstructions))
+                    {
+                        <div><h3 class="sub-label">Recommended AI instructions</h3><pre class="text-pre">@_bug.RecommendedAiInstructions</pre></div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_bug.RecommendedAgentOrSkillChanges))
+                    {
+                        <div><h3 class="sub-label">Recommended agent or skill changes</h3><p class="prose">@_bug.RecommendedAgentOrSkillChanges</p></div>
+                    }
+                </div>
+            </section>
+        </div>
+
+        <aside class="detail-side">
+            <section class="panel">
+                <div class="panel-header"><h3>Metadata</h3></div>
+                <div class="panel-body meta-list">
+                    <div class="meta-row"><span>Environment</span><span>@(_bug.ProductionEnvironment ?? "—")</span></div>
+                    <div class="meta-row"><span>Version</span><span class="mono">@(_bug.ApplicationVersion ?? "—")</span></div>
+                    <div class="meta-row"><span>Resolved</span><span>@(_bug.DateResolvedUtc?.ToString("yyyy-MM-dd") ?? "Open")</span></div>
+                    <div class="meta-row"><span>Language</span><span>@(_bug.ProgrammingLanguage ?? "—")</span></div>
+                    <div class="meta-row"><span>Framework</span><span>@(_bug.TechnologyFramework ?? "—")</span></div>
+                    <div class="meta-row"><span>Layer</span><span>@(_bug.ArchitecturalLayer ?? "—")</span></div>
+                    <div class="meta-row"><span>Repository</span><span class="mono">@(_bug.RelatedRepository ?? "—")</span></div>
+                    <div class="meta-row"><span>Pull request</span><span class="mono">@(_bug.RelatedPullRequest ?? "—")</span></div>
+                    <div class="meta-row"><span>Component/File</span><span class="mono break-all">@(_bug.RelatedFileOrComponent ?? "—")</span></div>
+                    @if (!string.IsNullOrWhiteSpace(_bug.RelatedIssueUrl))
+                    {
+                        <div class="meta-row">
+                            <span>Issue link</span>
+                            <a href="@_bug.RelatedIssueUrl" target="_blank" rel="noopener noreferrer">Open work item</a>
+                        </div>
+                    }
+                </div>
+            </section>
+
+            <section class="panel">
+                <div class="panel-header"><h3>Development context</h3></div>
+                <div class="panel-body meta-list">
+                    <div class="meta-row"><span>Source</span><span>@_bug.DevelopmentSource</span></div>
+                    <div class="meta-row"><span>Scope</span><span>@_bug.FunctionalityScope</span></div>
+                    <div class="meta-row"><span>AI tool</span><span>@(_bug.AiToolUsed ?? "—")</span></div>
+                    <div class="meta-row"><span>AI model</span><span>@(_bug.AiModelUsed ?? "—")</span></div>
+                    <div class="meta-row"><span>Agent</span><span>@(_bug.AgentResponsible ?? "—")</span></div>
+                    <div class="meta-row"><span>Workflow</span><span>@(_bug.DevelopmentWorkflow ?? "—")</span></div>
+                    <div class="meta-row"><span>Acceptance criteria</span><span>@FormatBool(_bug.HadAcceptanceCriteria)</span></div>
+                    <div class="meta-row"><span>Automated tests</span><span>@FormatBool(_bug.HadAutomatedTests)</span></div>
+                    <div class="meta-row"><span>Code review</span><span>@FormatBool(_bug.HadCodeReview)</span></div>
+                </div>
+            </section>
+
+            <section class="panel">
+                <div class="panel-header"><h3>Production impact</h3></div>
+                <div class="panel-body meta-list">
+                    <div class="meta-row"><span>Hotfix required</span><span>@FormatBool(_bug.HotfixRequired)</span></div>
+                    <div class="meta-row"><span>Time to diagnose</span><span class="tabular">@(_bug.EstimatedMinutesToDiagnose.HasValue ? $"{_bug.EstimatedMinutesToDiagnose} min" : "—")</span></div>
+                    <div class="meta-row"><span>Time to resolve</span><span class="tabular">@(_bug.EstimatedMinutesToResolve.HasValue ? $"{_bug.EstimatedMinutesToResolve} min" : "—")</span></div>
+                    @if (!string.IsNullOrWhiteSpace(_bug.UserImpact))
+                    {
+                        <div class="meta-block"><span class="kv-label">User impact</span><p class="prose">@_bug.UserImpact</p></div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_bug.BusinessImpact))
+                    {
+                        <div class="meta-block"><span class="kv-label">Business impact</span><p class="prose">@_bug.BusinessImpact</p></div>
+                    }
+                </div>
+            </section>
+
+            @if (_bug.Tags.Count > 0)
+            {
+                <section class="panel">
+                    <div class="panel-header"><h3>Tags</h3></div>
+                    <div class="panel-body tag-wrap">
+                        @foreach (var tag in _bug.Tags)
+                        {
+                            <a href="@($"/bugs?tag={Uri.EscapeDataString(tag)}")" class="badge badge-neutral">@tag</a>
+                        }
+                    </div>
+                </section>
+            }
+
+            <section class="panel">
+                <div class="panel-header"><h3>Similar historical bugs</h3></div>
+                <div class="panel-body similar-list">
+                    @if (_similarBugs.Count == 0)
+                    {
+                        <p class="empty-note">No similar historical bugs detected yet.</p>
+                    }
+                    else
+                    {
+                        @foreach (var match in _similarBugs)
+                        {
+                            <a href="@($"/bugs/{match.BugId}")" class="similar-item">
+                                <div class="similar-top">
+                                    <span class="mono">@match.BugCode</span>
+                                    <span class="badge badge-neutral tabular">@($"{match.SimilarityScore:P0}")</span>
+                                </div>
+                                <span class="similar-title">@match.Title</span>
+                                <span class="similar-meta">@match.ApplicationName · @string.Join(", ", match.MatchReasons)</span>
+                            </a>
+                        }
+                    }
+                </div>
+            </section>
+        </aside>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_toastMessage))
+    {
+        <div class="alert alert-success">@_toastMessage</div>
+    }
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private bool _loading = true;
+    private BugDetailDto? _bug;
+    private IReadOnlyList<SimilarBugMatchDto> _similarBugs = Array.Empty<SimilarBugMatchDto>();
+    private string? _toastMessage;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _loading = true;
+        _bug = await BugService.GetByIdAsync(Id);
+        if (_bug is not null)
+        {
+            _similarBugs = await BugService.FindSimilarAsync(
+                $"{_bug.Title} {_bug.Description}",
+                _bug.ErrorMessage,
+                _bug.TechnicalRootCause,
+                _bug.CodeSnippetBefore,
+                _bug.ApplicationName,
+                excludeBugId: _bug.Id,
+                maxResults: 5);
+        }
+
+        _loading = false;
+    }
+
+    private async Task CopyTextAsync(string content)
+    {
+        try
+        {
+            await JsRuntime.InvokeVoidAsync("bugJournal.copyText", content);
+            _toastMessage = "Copied to clipboard.";
+        }
+        catch (JSException)
+        {
+            _toastMessage = "Clipboard copy unavailable in this browser context.";
+        }
+    }
+
+    private static string FormatBool(bool? value) => value switch
+    {
+        true => "Yes",
+        false => "No",
+        null => "Unknown"
+    };
+}

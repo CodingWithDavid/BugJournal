@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BugJournal.Core/BugJournal.Core.csproj" />
+    <Project Path="src/BugJournal.Mcp.Stdio/BugJournal.Mcp.Stdio.csproj" />
+    <Project Path="src/BugJournal.Mcp/BugJournal.Mcp.csproj" />
+    <Project Path="src/BugJournal.Web/BugJournal.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BugJournal.Tests/BugJournal.Tests.csproj" />
+  </Folder>
+</Solution>

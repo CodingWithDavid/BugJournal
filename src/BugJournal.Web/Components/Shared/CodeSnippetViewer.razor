@@ -1,0 +1,108 @@
+@using System.Text.RegularExpressions
+@inject IJSRuntime JsRuntime
+
+<div class="code-viewer">
+    <div class="code-viewer-header">
+        <span class="code-viewer-title">@Title</span>
+        <div class="code-viewer-meta">
+            @if (!string.IsNullOrWhiteSpace(Language))
+            {
+                <span class="badge badge-neutral">@Language</span>
+            }
+            <button type="button" class="btn btn-outline btn-sm" @onclick="CopyCodeAsync">
+                @(_copied ? "Copied" : "Copy")
+            </button>
+        </div>
+    </div>
+    <pre class="code-pre"><code>@foreach (var line in Lines)
+{<span class="code-line"><span class="code-line-number tabular">@line.Number</span><span class="code-line-content">@foreach (var token in line.Tokens)
+{<span class="@token.CssClass">@token.Text</span>}</span></span>
+}</code></pre>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "Code";
+    [Parameter, EditorRequired] public string Code { get; set; } = string.Empty;
+    [Parameter] public string? Language { get; set; }
+
+    private bool _copied;
+    private IReadOnlyList<HighlightedLine> Lines => TokenizeLines(Code);
+
+    private sealed record CodeToken(string Text, string CssClass);
+    private sealed record HighlightedLine(int Number, IReadOnlyList<CodeToken> Tokens);
+
+    private static readonly HashSet<string> Keywords = new(StringComparer.Ordinal)
+    {
+        "public", "private", "protected", "internal", "static", "readonly", "sealed", "class", "record", "struct",
+        "interface", "enum", "namespace", "using", "async", "await", "return", "var", "if", "else", "for", "foreach",
+        "while", "switch", "case", "break", "continue", "try", "catch", "finally", "throw", "new", "null", "true",
+        "false", "is", "not", "and", "or", "void", "string", "int", "bool", "decimal", "double", "Guid", "Task",
+        "SELECT", "FROM", "WHERE", "JOIN", "ORDER", "BY", "INSERT", "UPDATE", "DELETE", "function", "const", "let",
+        "export", "import", "from", "def", "None", "True", "False"
+    };
+
+    private static readonly Regex TokenPattern = new(
+        @"(?<comment>//.*$|--.*$)|(?<str>""(?:\\.|[^""\\])*""|'(?:\\.|[^'\\])*')|(?<num>\b\d+(?:\.\d+)?\b)|(?<ident>\b[A-Za-z_][A-Za-z0-9_]*\b)",
+        RegexOptions.Compiled);
+
+    private static IReadOnlyList<HighlightedLine> TokenizeLines(string source)
+    {
+        var rawLines = (source ?? string.Empty).Replace("\r\n", "\n").Split('\n');
+        var result = new List<HighlightedLine>(rawLines.Length);
+
+        for (var i = 0; i < rawLines.Length; i++)
+        {
+            var lineText = rawLines[i];
+            var tokens = new List<CodeToken>();
+            var pos = 0;
+
+            foreach (Match match in TokenPattern.Matches(lineText))
+            {
+                if (match.Index > pos)
+                {
+                    tokens.Add(new CodeToken(lineText[pos..match.Index], string.Empty));
+                }
+
+                var css = match.Groups["comment"].Success ? "tok-comment"
+                    : match.Groups["str"].Success ? "tok-str"
+                    : match.Groups["num"].Success ? "tok-num"
+                    : Keywords.Contains(match.Value) ? "tok-kw"
+                    : char.IsUpper(match.Value[0]) ? "tok-type"
+                    : string.Empty;
+
+                tokens.Add(new CodeToken(match.Value, css));
+                pos = match.Index + match.Length;
+            }
+
+            if (pos < lineText.Length)
+            {
+                tokens.Add(new CodeToken(lineText[pos..], string.Empty));
+            }
+
+            if (tokens.Count == 0)
+            {
+                tokens.Add(new CodeToken(" ", string.Empty));
+            }
+
+            result.Add(new HighlightedLine(i + 1, tokens));
+        }
+
+        return result;
+    }
+
+    private async Task CopyCodeAsync()
+    {
+        try
+        {
+            await JsRuntime.InvokeVoidAsync("bugJournal.copyText", Code);
+            _copied = true;
+            StateHasChanged();
+            await Task.Delay(1500);
+            _copied = false;
+        }
+        catch (JSException)
+        {
+            _copied = false;
+        }
+    }
+}

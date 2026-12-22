@@ -1,0 +1,74 @@
+@page "/bugs/new"
+@attribute [Authorize]
+@inject IBugService BugService
+@inject NavigationManager Navigation
+
+<PageTitle>Add Bug — Bug Journal</PageTitle>
+
+<PageHeader Title="Log Production Bug"
+            Subtitle="Capture the incident immediately in under a minute, or expand full postmortem sections when root cause is known.">
+    <Actions>
+        <a href="/bugs" class="btn btn-outline">Back to list</a>
+    </Actions>
+</PageHeader>
+
+@if (_serverErrors.Count > 0)
+{
+    <div class="alert alert-error" role="alert">
+        @foreach (var err in _serverErrors)
+        {
+            <div>@err</div>
+        }
+    </div>
+}
+
+<BugFormEditor Model="_model"
+               SubmitLabel="Record production bug"
+               CancelUrl="/bugs"
+               StartExpanded="false"
+               IsSaving="_isSaving"
+               OnValidSubmit="HandleCreateAsync" />
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
+
+    private readonly BugUpsertRequest _model = new()
+    {
+        DateDiscoveredUtc = DateTime.UtcNow,
+        Severity = BugSeverity.Medium,
+        Status = BugStatus.Captured
+    };
+
+    private bool _isSaving;
+    private IReadOnlyList<string> _serverErrors = Array.Empty<string>();
+
+    private async Task HandleCreateAsync(BugUpsertRequest request)
+    {
+        _isSaving = true;
+        _serverErrors = Array.Empty<string>();
+
+        try
+        {
+            string? userId = null;
+            if (AuthenticationStateTask is not null)
+            {
+                var auth = await AuthenticationStateTask;
+                userId = auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+            }
+
+            var result = await BugService.CreateAsync(request, userId);
+            if (!result.Succeeded || result.Data is null)
+            {
+                _serverErrors = result.Errors;
+                return;
+            }
+
+            Navigation.NavigateTo($"/bugs/{result.Data.Bug.Id}");
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+}
